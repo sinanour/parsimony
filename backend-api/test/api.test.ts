@@ -365,7 +365,7 @@ describe('reports', () => {
     assert.equal(m.periods.length, 12);
     assert.equal(m.startDate.slice(8), '01');
     assert.ok(m.rows.length > 0 && m.rows.every((r: any) => m.periods.includes(r.period)));
-    assert.ok(m.rows.every((r: any) => !['', 'Transfer', '3rd Party', 'Huquq'].includes(r.category ?? '')));
+    assert.ok(m.rows.every((r: any) => !['', 'Transfer', '3rd Party', 'Huquq'].includes(r.group ?? '')));
     // The default is the last 12 months, monthly, personal.
     assert.deepEqual((await api('GET', '/api/reports/spending')).data, m);
 
@@ -399,6 +399,47 @@ describe('reports', () => {
       assert.equal((await api('GET', `/api/reports/spending?${bad}`)).status, 400, bad);
     }
     assert.equal((await api('GET', '/api/reports/spending?startDate=1900-01-01&endDate=2024-01-01&grouping=year')).status, 200);
+  });
+  test('income report: reviewed income by description, unreviewed deposits as one source', async () => {
+    const range = 'startDate=1900-01-01&endDate=2099-12-31&grouping=year';
+    const db = new Db(t.config.dbPath);
+    // Earlier tests review the demo deposits; add an unreviewed one and an undescribed one of our own.
+    const acct = db.scalar<number>('SELECT MIN(account_idx) FROM account WHERE is_corporate = 0');
+    const added = [
+      db.run("INSERT INTO deposit (transaction_date, description, amount, income_amount, reviewed, account_idx) VALUES ('2020-05-05', 'Mystery', 70, 0, 0, ?)", [acct]),
+      db.run("INSERT INTO deposit (transaction_date, description, amount, income_amount, reviewed, account_idx) VALUES ('2020-05-06', '  ', 30, 25, 1, ?)", [acct]),
+    ].map((r) => Number(r.lastInsertRowid));
+    const deposits = db.all<{ description: string | null; amount: number; income_amount: number; reviewed: number; is_corporate: number }>(
+      'SELECT d.description, d.amount, d.income_amount, d.reviewed, a.is_corporate FROM deposit d JOIN account a USING (account_idx)',
+    );
+    try {
+      for (const scope of ['personal', 'corporate'] as const) {
+        const expected = new Map<string, number>();
+        for (const d of deposits.filter((x) => x.is_corporate === (scope === 'corporate' ? 1 : 0))) {
+          if (d.reviewed && d.income_amount === 0) continue;
+          const key = !d.reviewed ? 'Unreviewed' : d.description?.trim() || 'No description';
+          expected.set(key, (expected.get(key) ?? 0) + (d.reviewed ? d.income_amount : d.amount));
+        }
+        const report = (await api('GET', `/api/reports/income?${range}&scope=${scope}`)).data;
+        const actual = new Map<string, number>();
+        for (const r of report.rows) actual.set(r.group, (actual.get(r.group) ?? 0) + r.total);
+        assert.deepEqual([...actual.keys()].sort(), [...expected.keys()].sort(), scope);
+        // Each row is rounded to cents, so allow half a cent of drift per row.
+        const rowsOf = (k: string) => report.rows.filter((r: any) => r.group === k).length;
+        for (const [k, v] of expected) assert.ok(Math.abs(actual.get(k)! - v) <= 0.005 * rowsOf(k) + 1e-9, `${scope} ${k}`);
+      }
+      const personal = (await api('GET', `/api/reports/income?${range}`)).data;
+      assert.ok(personal.rows.some((r: any) => r.group === 'Unreviewed' && r.period === '2020'));
+      assert.ok(personal.rows.some((r: any) => r.group === 'No description' && r.period === '2020'));
+      // Transfers (reviewed, no income) are left out.
+      assert.ok(!personal.rows.some((r: any) => r.total === 0));
+      const recent = (await api('GET', '/api/reports/income?months=6')).data;
+      assert.equal(recent.periods.length, 6);
+      assert.equal((await api('GET', '/api/reports/income?grouping=week')).status, 400);
+    } finally {
+      db.run(`DELETE FROM deposit WHERE deposit_idx IN (${added.join(', ')})`);
+      db.close();
+    }
   });
   test('unknown API routes 404; wrong method 405', async () => {
     assert.equal((await api('GET', '/api/nope')).status, 404);

@@ -129,6 +129,8 @@ function readUrls(): string[] {
     '/api/payments?pageSize=500&sort=payerAccountName',
     '/api/reports/spending?startDate=1900-01-01&endDate=2099-12-31&grouping=year',
     '/api/reports/spending?startDate=1900-01-01&endDate=2099-12-31&grouping=year&scope=corporate',
+    '/api/reports/income?startDate=1900-01-01&endDate=2099-12-31&grouping=year',
+    '/api/reports/income?startDate=1900-01-01&endDate=2099-12-31&grouping=year&scope=corporate',
   ]);
 }
 

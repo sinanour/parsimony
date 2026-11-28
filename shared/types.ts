@@ -366,36 +366,44 @@ export interface CoverageRow {
   missingMonthCount: number;
 }
 
-export type SpendingGrouping = 'month' | 'quarter' | 'year';
+export type PeriodGrouping = 'month' | 'quarter' | 'year';
 
-/** Query for GET /api/reports/spending: either `months` (relative to the latest expense) or both dates. */
-export interface SpendingQuery {
+/**
+ * Query for the period-totals reports (GET /api/reports/spending and /api/reports/income): either
+ * `months` (counted back from the scope's latest transaction) or both dates.
+ */
+export interface PeriodTotalsQuery {
   scope: 'personal' | 'corporate';
-  grouping: SpendingGrouping;
+  grouping: PeriodGrouping;
   months?: number;
   startDate?: string;
   endDate?: string;
 }
 
-export interface SpendingRow {
+export interface PeriodTotalsRow {
   /** `2026-03`, `2026 Q1` or `2026`, depending on the grouping. */
   period: string;
-  category: string;
+  /** Expense category (spending) or income source (income). */
+  group: string;
   total: number;
 }
 
-export interface SpendingReport {
+export interface PeriodTotalsReport {
   /** The resolved, inclusive range. */
   startDate: string;
   endDate: string;
-  grouping: SpendingGrouping;
-  /** Every period in the range, in order, including periods with no spending. */
+  grouping: PeriodGrouping;
+  /** Every period in the range, in order, including periods with no transactions. */
   periods: string[];
-  rows: SpendingRow[];
+  rows: PeriodTotalsRow[];
 }
 
-/** Most periods one spending report may span. */
-export const SPENDING_MAX_PERIODS = 240;
+/** Most periods one period-totals report may span. */
+export const PERIOD_TOTALS_MAX_PERIODS = 240;
+
+/** Income source for unreviewed deposits, and for reviewed deposits without a description. */
+export const INCOME_UNREVIEWED = 'Unreviewed';
+export const INCOME_NO_DESCRIPTION = 'No description';
 
 export interface DateRange {
   startDate: string;

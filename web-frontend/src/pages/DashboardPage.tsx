@@ -14,7 +14,7 @@ import { RouterLink } from '../components/common';
 import { DueStatus } from '../components/DueStatus';
 import { ResponsiveButton } from '../components/ResponsiveButton';
 import PaymentModal from '../components/PaymentModal';
-import SpendingChart from '../components/SpendingChart';
+import PeriodTotalsChart from '../components/PeriodTotalsChart';
 import { useAsync } from '../hooks/useAsync';
 import { formatMoney } from '../utils/format';
 import { useAuth } from '../context/AuthContext';
@@ -88,7 +88,21 @@ export default function DashboardPage() {
           ]}
         />
 
-        <SpendingChart />
+        <PeriodTotalsChart
+          title="Spending"
+          load={api.reports.spending}
+          note="excluding transfers"
+          noun={['category', 'categories']}
+          emptyText="No categorized spending in this range"
+        />
+
+        <PeriodTotalsChart
+          title="Income"
+          load={api.reports.income}
+          note="reviewed income by description, unreviewed deposits in full"
+          noun={['source', 'sources']}
+          emptyText="No income in this range"
+        />
 
         <Table
           header={

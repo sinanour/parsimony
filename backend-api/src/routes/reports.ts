@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import type { Db } from '../db';
+import type { Db, Param } from '../db';
 import { badRequest, Reply } from '../http';
-import { SPENDING_MAX_PERIODS, TEXT_LIMITS } from '../../../shared/types';
-import type { CorporateReport, CorporateRow, CoverageRow, DashboardData, DateRange, HuquqReport, Meta, PaymentTotalRow, SpendingGrouping, SpendingReport } from '../../../shared/types';
+import { INCOME_NO_DESCRIPTION, INCOME_UNREVIEWED, PERIOD_TOTALS_MAX_PERIODS, TEXT_LIMITS } from '../../../shared/types';
+import type { CorporateReport, CorporateRow, CoverageRow, DashboardData, DateRange, HuquqReport, Meta, PaymentTotalRow, PeriodGrouping, PeriodTotalsReport } from '../../../shared/types';
 import { upcomingPayments } from './payments';
 import { redactForRole, visibleSql } from '../redact';
 import { isoDate, localToday, queryObject, scopeClause, scopeSchema, type RouteModule } from './common';
@@ -30,11 +30,11 @@ function setRange(db: Db, table: 'huquq_date_range' | 'corporate_date_range', bo
 /** Categories that move money around rather than spend it; '' stands for uncategorized. */
 const NON_SPENDING_CATEGORIES = ['', 'Transfer', '3rd Party', 'Huquq'];
 
-const spendingQuery = z
+const periodTotalsQuery = z
   .object({
     scope: z.enum(['personal', 'corporate']).default('personal'),
     grouping: z.enum(['month', 'quarter', 'year']).default('month'),
-    months: z.coerce.number().int().min(1).max(SPENDING_MAX_PERIODS).optional(),
+    months: z.coerce.number().int().min(1).max(PERIOD_TOTALS_MAX_PERIODS).optional(),
     startDate: isoDate.optional(),
     endDate: isoDate.optional(),
   })
@@ -49,31 +49,59 @@ function addMonths(iso: string, n: number): string {
 }
 
 /** The period label of a `YYYY-MM-DD` date: `2026-03`, `2026 Q1` or `2026`. */
-function periodOf(iso: string, g: SpendingGrouping): string {
+function periodOf(iso: string, g: PeriodGrouping): string {
   if (g === 'month') return iso.slice(0, 7);
   if (g === 'year') return iso.slice(0, 4);
   return `${iso.slice(0, 4)} Q${Math.floor((Number(iso.slice(5, 7)) - 1) / 3) + 1}`;
 }
 
 /** SQL for the same label as periodOf(). */
-function periodSql(g: SpendingGrouping, col: string): string {
+function periodSql(g: PeriodGrouping, col: string): string {
   if (g === 'month') return `strftime('%Y-%m', ${col})`;
   if (g === 'year') return `strftime('%Y', ${col})`;
   return `strftime('%Y', ${col}) || ' Q' || ((CAST(strftime('%m', ${col}) AS INTEGER) + 2) / 3)`;
 }
 
 /** Every period label from the one holding `start` to the one holding `end`, in order. */
-function periodsBetween(start: string, end: string, g: SpendingGrouping): string[] {
+function periodsBetween(start: string, end: string, g: PeriodGrouping): string[] {
   const step = g === 'month' ? 1 : g === 'quarter' ? 3 : 12;
   const out: string[] = [];
   const last = periodOf(end, g);
   // Walk month starts; stop early past the cap so a huge range can't allocate a huge array.
-  for (let m = `${start.slice(0, 7)}-01`; out.length <= SPENDING_MAX_PERIODS; m = addMonths(m, step)) {
+  for (let m = `${start.slice(0, 7)}-01`; out.length <= PERIOD_TOTALS_MAX_PERIODS; m = addMonths(m, step)) {
     const p = periodOf(m, g);
     if (out[out.length - 1] !== p) out.push(p);
     if (p === last) break;
   }
   return out;
+}
+
+/**
+ * Totals per period and group over a date range, shared by the spending and income reports.
+ * `%SCOPE%` and `%PERIOD%` in the SQL are replaced by the scope clause and the period expression.
+ */
+function periodTotals(
+  db: Db,
+  query: URLSearchParams,
+  spec: { latestSql: string; totalsSql: string; column: string; params: (start: string, end: string) => Param[] },
+): PeriodTotalsReport {
+  const q = periodTotalsQuery.parse(queryObject(query));
+  const sql = (s: string) => s.replaceAll('%SCOPE%', scopeClause(q.scope)).replaceAll('%PERIOD%', periodSql(q.grouping, spec.column));
+  let { startDate, endDate } = q;
+  if (!startDate || !endDate) {
+    // Relative ranges anchor on the scope's latest transaction, so the chart stays useful when
+    // statements lag behind.
+    endDate = db.scalar<string>(sql(spec.latestSql)) ?? localToday();
+    startDate = addMonths(`${endDate.slice(0, 7)}-01`, -((q.months ?? 12) - 1));
+  }
+  const periods = periodsBetween(startDate, endDate, q.grouping);
+  if (periods.length > PERIOD_TOTALS_MAX_PERIODS) {
+    throw badRequest(`That range has ${periods.length} periods; choose a shorter range or a coarser grouping (at most ${PERIOD_TOTALS_MAX_PERIODS}).`);
+  }
+  const rows = db
+    .all<{ period: string; grp: string; total: number }>(sql(spec.totalsSql), spec.params(startDate, endDate))
+    .map((x) => ({ period: x.period, group: x.grp, total: x.total }));
+  return { startDate, endDate, grouping: q.grouping, periods, rows };
 }
 
 export function coverage(db: Db): CoverageRow[] {
@@ -148,34 +176,37 @@ export const reportRoutes: RouteModule = (r, { db }) => {
     };
   });
 
-  r.get('/api/reports/spending', ({ query }): SpendingReport => {
-    const q = spendingQuery.parse(queryObject(query));
-    let { startDate, endDate } = q;
-    if (!startDate || !endDate) {
-      // Relative ranges anchor on the latest expense in the scope, so the chart stays useful when
-      // statements lag behind.
-      endDate =
-        db.scalar<string>(`SELECT MAX(e.transaction_date) FROM expense e JOIN account a USING (account_idx) WHERE ${scopeClause(q.scope)}`) ??
-        localToday();
-      startDate = addMonths(`${endDate.slice(0, 7)}-01`, -((q.months ?? 12) - 1));
-    }
-    const periods = periodsBetween(startDate, endDate, q.grouping);
-    if (periods.length > SPENDING_MAX_PERIODS) {
-      throw badRequest(`That range has ${periods.length} periods; choose a shorter range or a coarser grouping (at most ${SPENDING_MAX_PERIODS}).`);
-    }
-    const rows = db
-      .all<{ period: string; category: string; total: number }>(
-        `SELECT ${periodSql(q.grouping, 'e.transaction_date')} AS period, e.category, ROUND(SUM(e.amount), 2) AS total
+  r.get('/api/reports/spending', ({ query }): PeriodTotalsReport =>
+    periodTotals(db, query, {
+      latestSql: `SELECT MAX(e.transaction_date) FROM expense e JOIN account a USING (account_idx) WHERE %SCOPE%`,
+      totalsSql: `SELECT %PERIOD% AS period, e.category AS grp, ROUND(SUM(e.amount), 2) AS total
          FROM expense e JOIN account a USING (account_idx)
-         WHERE ${scopeClause(q.scope)}
+         WHERE %SCOPE%
            AND COALESCE(e.category, '') NOT IN (${NON_SPENDING_CATEGORIES.map(() => '?').join(', ')})
            AND e.transaction_date >= ? AND e.transaction_date <= ?
          GROUP BY 1, 2 ORDER BY 1, 2`,
-        [...NON_SPENDING_CATEGORIES, startDate, endDate],
-      )
-      .map((x) => ({ period: x.period, category: x.category, total: x.total }));
-    return { startDate, endDate, grouping: q.grouping, periods, rows };
-  });
+      column: 'e.transaction_date',
+      params: (start, end) => [...NON_SPENDING_CATEGORIES, start, end],
+    }),
+  );
+
+  // Reviewed deposits count their income (transfers have none) by description; unreviewed deposits
+  // count their full amount as one source, since any of it could be income.
+  r.get('/api/reports/income', ({ query }): PeriodTotalsReport =>
+    periodTotals(db, query, {
+      latestSql: `SELECT MAX(d.transaction_date) FROM deposit d JOIN account a USING (account_idx) WHERE %SCOPE%`,
+      totalsSql: `SELECT period, grp, ROUND(SUM(amount), 2) AS total FROM (
+           SELECT %PERIOD% AS period,
+                  CASE WHEN d.reviewed = 0 THEN ? ELSE COALESCE(NULLIF(trim(d.description), ''), ?) END AS grp,
+                  CASE WHEN d.reviewed = 0 THEN d.amount ELSE d.income_amount END AS amount
+           FROM deposit d JOIN account a USING (account_idx)
+           WHERE %SCOPE% AND (d.reviewed = 0 OR d.income_amount <> 0)
+             AND d.transaction_date >= ? AND d.transaction_date <= ?)
+         GROUP BY 1, 2 ORDER BY 1, 2`,
+      column: 'd.transaction_date',
+      params: (start, end) => [INCOME_UNREVIEWED, INCOME_NO_DESCRIPTION, start, end],
+    }),
+  );
 
   r.get('/api/reports/huquq', (): HuquqReport => {
     const p = db.get('SELECT * FROM vw_huquq_payment_for_date_range');

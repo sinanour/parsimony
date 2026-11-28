@@ -79,6 +79,11 @@ is a separate package because only operators need it.
 * D3c — Category filter: a multiselect listing every category with spending in the chosen scope and range, largest first, with *Select all*. All are selected by default, and categories that appear when the range changes are selected too. Deselected categories are left out of the chart entirely.
 * D3d — Legend: at most eight entries. When eight or fewer categories are selected, each gets its own series and a palette colour. When more are selected, the seven with the largest total over the range get their own series and the rest are summed into an implicit *Other* series, always last and always gray, whose popover lists the categories it groups. As on the Huqúqu'lláh charts (G1a), the implicit *Other* appears only when it groups at least two categories.
 * D3e — A category explicitly named *Other* is an ordinary category: it is listed in the filter, ranks by its total like any other, and gets a palette colour (never gray) whenever it has its own series, which tells it apart from the implicit *Other*. When it doesn't make the cut, it is grouped into the implicit *Other* like any other category.
+* D3f — *Income by month* chart, directly below the spending chart and separate from it: the same stacked bar chart, scope control, time horizon (D3a), grouping (D3b), filter (D3c) and legend rules (D3d) as the spending chart, with its own settings. Its groups are *income sources* rather than categories:
+  * Reviewed deposits count their income amount, grouped by description (trimmed; an empty description is shown as *No description*). Deposits with no income (transfers) are left out.
+  * Unreviewed deposits count their full amount, since any of it could be income (as in the Huqúqu'lláh maximum payment), and form a single source named *Unreviewed*. It ranks, filters and is grouped into the implicit *Other* like any other source.
+
+  A relative range anchors on the scope's latest deposit rather than its latest expense.
 * D4 — Statement coverage: active accounts whose last transaction month is before last month, or that have missing months.
 
 ### 5.2 Accounts
