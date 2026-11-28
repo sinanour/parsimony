@@ -5,14 +5,17 @@ import Header from '@cloudscape-design/components/header';
 import Select from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table from '@cloudscape-design/components/table';
-import type { Scope } from '../../../shared/types';
+import type { PaymentTotalRow, Scope } from '../../../shared/types';
 import { api } from '../api/client';
 import { ScopeControl } from '../components/common';
 import { useAsync } from '../hooks/useAsync';
 import { useUrlParams } from '../hooks/useUrlParams';
 import { formatMoney } from '../utils/format';
 
-const DEFAULTS = { scope: 'all', year: '' };
+/** `isTotal` marks the column-total row at the bottom of the table. */
+type Row = PaymentTotalRow & { isTotal?: boolean };
+
+const DEFAULTS ={ scope: 'all', year: '' };
 
 export default function PaymentTotalsPage() {
   const [p, setP] = useUrlParams(DEFAULTS);
@@ -22,15 +25,17 @@ export default function PaymentTotalsPage() {
   // Fall back to the latest year when the chosen one has no payments in this scope.
   const current = p.year && years.includes(p.year) ? p.year : (years[0] ?? null);
   const rows = useMemo(() => (totals.data ?? []).filter((t) => t.year === current).sort((a, b) => b.total - a.total), [totals.data, current]);
-  const sum = rows.reduce((s, r) => s + r.total, 0);
+  const totalRow = useMemo<Row>(() => ({ year: current ?? '', recipient: 'Total', total: rows.reduce((s, r) => s + r.total, 0), isTotal: true }), [rows, current]);
 
   return (
     <ContentLayout header={<Header variant="h1" description="Total paid to each payee per calendar year.">Payment totals</Header>}>
-      <Table
+      <Table<Row>
         variant="container"
         loading={totals.loading}
-        items={rows}
-        trackBy="recipient"
+        // The total goes in a last row so it lines up under its column; the table isn't
+        // sortable, so the row stays at the bottom.
+        items={rows.length ? [...rows, totalRow] : []}
+        trackBy={(r) => (r.isTotal ? '\u0000total' : r.recipient)}
         header={
           <Header
             variant="h2"
@@ -50,10 +55,17 @@ export default function PaymentTotalsPage() {
             {current ?? 'Payments'}
           </Header>
         }
-        footer={rows.length > 0 && <Box textAlign="right" fontWeight="bold">Total {formatMoney(sum)}</Box>}
         columnDefinitions={[
-          { id: 'recipient', header: 'Payee', cell: (r) => r.recipient, isRowHeader: true },
-          { id: 'total', header: 'Total paid', cell: (r) => <Box textAlign="right">{formatMoney(r.total)}</Box> },
+          { id: 'recipient', header: 'Payee', cell: (r) => (r.isTotal ? <Box fontWeight="bold">{r.recipient}</Box> : r.recipient), isRowHeader: true },
+          {
+            id: 'total',
+            header: 'Total paid',
+            cell: (r) => (
+              <Box textAlign="right" fontWeight={r.isTotal ? 'bold' : undefined}>
+                {formatMoney(r.total)}
+              </Box>
+            ),
+          },
         ]}
       />
     </ContentLayout>

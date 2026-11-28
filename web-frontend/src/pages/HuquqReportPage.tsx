@@ -27,7 +27,14 @@ interface CategoryRow {
   isTotal?: boolean;
 }
 
-const right = (n: number, bold = false) => (
+interface IncomeRow {
+  description: string;
+  totalIncome: number;
+  /** The totals row at the bottom of the table. */
+  isTotal?: boolean;
+}
+
+const right =(n: number, bold = false) => (
   <Box textAlign="right" fontWeight={bold ? 'bold' : undefined}>
     {formatMoney(n)}
   </Box>
@@ -121,6 +128,12 @@ export default function HuquqReportPage() {
     }
     return t;
   }, [byCategory]);
+
+  const incomeRows = useMemo<IncomeRow[]>(() => r?.income ?? [], [r]);
+  const incomeTotal = useMemo<IncomeRow>(
+    () => ({ description: 'Total', totalIncome: incomeRows.reduce((s, i) => s + i.totalIncome, 0), isTotal: true }),
+    [incomeRows],
+  );
 
   const p = r?.payment;
 
@@ -229,15 +242,16 @@ export default function HuquqReportPage() {
           ]}
         />
 
-        <Table
+        <Table<IncomeRow>
           variant="container"
           loading={report.loading}
-          items={r?.income ?? []}
-          trackBy="description"
-          header={<Header variant="h2">Income (reviewed deposits)</Header>}
+          // Same totals-row treatment as the expenses table above.
+          items={incomeRows.length ? [...incomeRows, incomeTotal] : []}
+          trackBy={(i) => (i.isTotal ? '\u0000total' : i.description)}
+          header={<Header variant="h2" counter={`(${incomeRows.length})`}>Income (reviewed deposits)</Header>}
           columnDefinitions={[
-            { id: 'description', header: 'Description', cell: (i) => i.description, isRowHeader: true },
-            { id: 'total', header: 'Income', cell: (i) => right(i.totalIncome) },
+            { id: 'description', header: 'Description', cell: (i) => (i.isTotal ? <Box fontWeight="bold">{i.description}</Box> : i.description), isRowHeader: true },
+            { id: 'total', header: 'Income', cell: (i) => right(i.totalIncome, i.isTotal) },
           ]}
         />
 
