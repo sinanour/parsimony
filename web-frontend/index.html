@@ -18,6 +18,23 @@
         z-index: 1002;
       }
 
+      /* On narrow screens TopNavigation shows a "More" drawer that Cloudscape
+         styles as position: fixed with no inset, which leaves it at its static
+         position. That assumes the header scrolls with the page. Because ours
+         is sticky, mobile Safari works out that position in document
+         coordinates, so the drawer moves down as the page scrolls and can end up
+         below the fold. Anchor the drawer to the sticky #top-nav instead (the
+         nearest positioned ancestor): it starts at the header's bottom edge and
+         fills the rest of the viewport. In calc(), 100% is the header's own
+         height. */
+      #top-nav [class*='awsui_overflow-menu-drawer_'] {
+        position: absolute !important;
+        inset-block-start: 100% !important;
+        inset-inline-start: 0 !important;
+        block-size: calc(100vh - 100%) !important;
+        block-size: calc(100dvh - 100%) !important;
+      }
+
       /* iOS Safari zooms the page when a form field whose font-size is below
          16px gains focus, and it does not zoom back out on blur. Cloudscape
          renders inputs, textareas and filter/search fields at 14px, so on touch
