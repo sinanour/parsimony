@@ -22,6 +22,7 @@ deployment/config/.env
 deployment/config/certs/*
 !deployment/config/certs/.gitkeep
 deployment/.state/
+.fly-*.toml
 
 __pycache__/
 *.pyc

@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { deploymentRoot, repoRoot } from '../commands';
 import { DeployError } from '../log';
@@ -136,7 +135,9 @@ export const flyDriver: TargetDriver<FlyProfile> = {
     log.ok('Settings stored as Fly secrets');
 
     log.step('Building and deploying (Fly remote builder)');
-    const config = path.join(os.tmpdir(), `parsimony-fly-${profile.name}-${process.pid}.toml`);
+    // flyctl resolves fly.toml's relative paths (the Dockerfile) against the config's directory, so the
+    // generated config goes in the repository root, next to the original.
+    const config = path.join(repoRoot, `.fly-${profile.name}-${process.pid}.toml`);
     fs.writeFileSync(config, renderFlyToml(fs.readFileSync(path.join(repoRoot, 'fly.toml'), 'utf8'), { app: profile.app, region: profile.region, settingKeys: [...env.keys()] }));
     try {
       await flyVisible(
