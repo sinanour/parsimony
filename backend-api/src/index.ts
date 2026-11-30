@@ -1,6 +1,7 @@
 import { loadConfig } from './config';
 import { loadDotEnv } from './dotenv';
 import { createApp } from './app';
+import { backupDatabase, newestBackupAge, uploadBackup } from './services/backup';
 
 let config: ReturnType<typeof loadConfig>;
 try {
@@ -15,7 +16,34 @@ const app = await createApp(config).catch((e) => {
   process.exit(1);
 });
 
-if (app.backupFile) console.log(`Backed up database to ${app.backupFile}`);
+/** Copies a new backup off this machine when BACKUP_S3_* is configured. Failures are logged, never fatal. */
+function offsite(file: string): void {
+  if (!config.backupS3) return;
+  uploadBackup(config.backupS3, file).then(
+    (key) => console.log(`Uploaded backup to ${config.backupS3!.bucket}/${key}`),
+    (e) => console.error(`Off-site backup failed: ${e instanceof Error ? e.message : e}`),
+  );
+}
+
+if (app.backupFile) {
+  console.log(`Backed up database to ${app.backupFile}`);
+  offsite(app.backupFile);
+}
+
+if (config.backupInterval > 0) {
+  // Checked at least hourly; a machine that sleeps catches up on its next start (see createApp).
+  const timer = setInterval(() => {
+    if (newestBackupAge(config.backupDir) < config.backupInterval) return;
+    try {
+      const file = backupDatabase(app.db, config.backupDir, config.backupKeep);
+      console.log(`Backed up database to ${file}`);
+      offsite(file);
+    } catch (e) {
+      console.error(`Scheduled backup failed: ${e instanceof Error ? e.message : e}`);
+    }
+  }, Math.min(config.backupInterval, 3600) * 1000);
+  timer.unref();
+}
 if (app.migrationsApplied.length) console.log(`Applied migrations: ${app.migrationsApplied.join(', ')}`);
 
 if (app.setupCode) {

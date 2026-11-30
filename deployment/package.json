@@ -3,10 +3,14 @@
   "version": "1.0.0",
   "private": true,
   "license": "MIT",
-  "description": "Deploys Parsimony to a remote host over SSH as Docker/Finch containers",
+  "description": "Deploys Parsimony to a Fly.io Sprite, Fly.io Machines, Docker Compose + Caddy, or a host over SSH",
   "type": "module",
-  "engines": { "node": ">=22.13" },
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
+    "setup": "tsx src/cli.ts setup",
+    "targets": "tsx src/cli.ts targets",
     "deploy": "tsx src/cli.ts deploy",
     "rollback": "tsx src/cli.ts rollback",
     "status": "tsx src/cli.ts status",

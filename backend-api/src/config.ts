@@ -29,6 +29,17 @@ function positiveInt(name: string, fallback: number): number {
   return n;
 }
 
+export interface S3Target {
+  /** e.g. https://s3.ca-central-1.amazonaws.com or https://<account>.r2.cloudflarestorage.com (no bucket). */
+  endpoint: string;
+  bucket: string;
+  region: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  /** Prepended to each backup's file name to form its object key. */
+  prefix: string;
+}
+
 /** Parses durations like "900", "15m", "12h", "7d" into seconds. */
 export function parseDuration(name: string, value: string): number {
   const m = /^(\d+)\s*([smhd]?)$/.exec(value.trim());
@@ -46,6 +57,24 @@ export function loadConfig() {
   if (!['auto', 'true', 'false'].includes(cookieSecure)) throw new Error('COOKIE_SECURE must be auto, true or false');
   const smtpHost = env('SMTP_HOST', '');
 
+  const s3Bucket = env('BACKUP_S3_BUCKET', '');
+  let backupS3: S3Target | null = null;
+  if (s3Bucket) {
+    const required = ['BACKUP_S3_ENDPOINT', 'BACKUP_S3_ACCESS_KEY_ID', 'BACKUP_S3_SECRET_ACCESS_KEY'];
+    const missing = required.filter((n) => env(n, '') === '');
+    if (missing.length) throw new Error(`BACKUP_S3_BUCKET is set, so ${missing.join(', ')} must be set too`);
+    const endpoint = env('BACKUP_S3_ENDPOINT', '');
+    if (!/^https?:\/\/[^/]+/.test(endpoint)) throw new Error('BACKUP_S3_ENDPOINT must be a URL such as https://s3.ca-central-1.amazonaws.com');
+    backupS3 = {
+      endpoint: endpoint.replace(/\/+$/, ''),
+      bucket: s3Bucket,
+      region: env('BACKUP_S3_REGION', 'us-east-1'),
+      accessKeyId: env('BACKUP_S3_ACCESS_KEY_ID', ''),
+      secretAccessKey: env('BACKUP_S3_SECRET_ACCESS_KEY', ''),
+      prefix: env('BACKUP_S3_PREFIX', 'parsimony/').replace(/^\/+/, ''),
+    };
+  }
+
   return {
     dataDir,
     dbPath: resolvePath(env('DATABASE_PATH', path.join(dataDir, 'parsimony.sqlite'))),
@@ -55,6 +84,13 @@ export function loadConfig() {
     backupDir: resolvePath(env('BACKUP_DIR', path.join(dataDir, 'backups'))),
     backupKeep: int('BACKUP_KEEP', 10),
     backupOnStart: bool('BACKUP_ON_START', true),
+    /**
+     * Seconds. 0: back up on every start. Otherwise a start backs up only when the newest backup is at least
+     * this old (or migrations are pending), and a running server backs up again once it is this old.
+     */
+    backupInterval: parseDuration('BACKUP_INTERVAL', env('BACKUP_INTERVAL', '0')),
+    /** Where each new backup is also uploaded (S3-compatible storage), or null. */
+    backupS3,
     webDist: resolvePath(env('WEB_DIST', path.join(repoRoot, 'web-frontend', 'dist'))),
     currency: env('CURRENCY', 'CAD'),
     locale: env('LOCALE', 'en-CA'),

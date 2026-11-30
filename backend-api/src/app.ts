@@ -4,8 +4,8 @@ import path from 'node:path';
 import { Db } from './db';
 import { Router, SECURITY_HEADERS, sendJson, serveStatic, type Route, type Ctx } from './http';
 import { packageRoot, type Config } from './config';
-import { migrate } from './migrations';
-import { backupDatabase } from './services/backup';
+import { hasPendingMigrations, migrate } from './migrations';
+import { backupDatabase, newestBackupAge } from './services/backup';
 import { AuthService } from './auth/service';
 import { TokenSigner, loadJwtSecret } from './auth/tokens';
 import { createMailer, type Mailer } from './auth/mailer';
@@ -49,7 +49,11 @@ export async function createApp(config: Config, opts: AppOptions = {}): Promise<
   const db = new Db(config.dbPath);
 
   let backupFile: string | null = null;
-  if (config.backupOnStart && !isNew) {
+  // With BACKUP_INTERVAL set, a host that starts often (one that sleeps when idle) doesn't rotate out its
+  // older backups with near-identical ones. A start that will migrate always backs up first.
+  const backupDue = () =>
+    config.backupInterval === 0 || hasPendingMigrations(db) || newestBackupAge(config.backupDir) >= config.backupInterval;
+  if (config.backupOnStart && !isNew && backupDue()) {
     try {
       backupFile = backupDatabase(db, config.backupDir, config.backupKeep);
     } catch (e) {

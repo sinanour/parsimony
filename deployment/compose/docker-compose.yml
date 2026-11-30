@@ -1,0 +1,50 @@
+# Parsimony behind Caddy, which gets and renews the HTTPS certificate by itself. For a VPS, home server
+# or NAS with a domain name pointing at it (ports 80 and 443 reachable from the internet):
+#
+#   cp .env.example .env     # set PARSIMONY_DOMAIN
+#   docker compose up -d
+#
+# Uses the published image; to build from this checkout instead: docker compose up -d --build
+
+services:
+  parsimony:
+    image: ${PARSIMONY_IMAGE:-ghcr.io/sinanour/parsimony:latest}
+    build:
+      context: ../..
+      dockerfile: deployment/dockerfiles/Dockerfile
+    env_file: .env
+    environment:
+      # Caddy overwrites X-Real-IP and X-Forwarded-* (see Caddyfile), so they can be trusted.
+      TRUST_PROXY: "true"
+      DATA_DIR: /data
+    volumes:
+      - parsimony-data:/data
+    # No ports: reachable only through Caddy.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+  caddy:
+    image: caddy:2-alpine
+    depends_on: [parsimony]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      PARSIMONY_DOMAIN: ${PARSIMONY_DOMAIN:?set PARSIMONY_DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+
+volumes:
+  parsimony-data: {}
+  caddy-data: {}
+  caddy-config: {}

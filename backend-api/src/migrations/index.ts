@@ -14,6 +14,14 @@ export function listMigrations(): { id: string; file: string }[] {
     .map((f) => ({ id: f.replace(/\.sql$/, ''), file: path.join(dir, f) }));
 }
 
+/** Whether any migration has not been applied yet (true for a database that has never been migrated). */
+export function hasPendingMigrations(db: Db): boolean {
+  const table = db.get("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'");
+  if (!table) return true;
+  const done = new Set(db.all<{ id: string }>('SELECT id FROM schema_migrations').map((r) => r.id));
+  return listMigrations().some((m) => !done.has(m.id));
+}
+
 /** Applies pending migrations, each atomically. Returns the ids that were applied. */
 export function migrate(db: Db): string[] {
   db.raw.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (

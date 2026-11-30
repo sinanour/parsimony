@@ -1,6 +1,56 @@
 # Deploying Parsimony
 
-Parsimony runs on one host as two containers:
+## Guided setup
+
+```bash
+cd deployment
+npm install
+npm run setup
+```
+
+Setup asks where Parsimony should run:
+
+| Target | What setup checks and asks |
+|---|---|
+| [Fly.io Sprite](#flyio-sprites) | The `sprite` CLI is installed and signed in; the Sprite's name |
+| [Fly.io Machines](#flyio-machines) | `flyctl` is installed and signed in; app name, organization, region, volume size |
+| [Docker Compose + Caddy](#docker-compose-with-caddy) | Docker or Finch runs here; the domain name; build here or pull the published image |
+| [SSH host](#ssh-host) | `ssh` reaches the host (it tries); directory, where to build, ports, your certificate (it validates it) |
+
+Then, for every target, it asks for the app's settings: currency and locale, the public address,
+how often to back up and how many backups to keep, off-site backups (Amazon S3, Cloudflare R2,
+Backblaze B2 or another S3-compatible service, step by step), and password-reset email (SMTP).
+Running setup again offers your current answers as defaults; secrets stay as they are if you leave
+them empty.
+
+Setup saves the target in `deployment/.targets/<name>.json` and its settings and credentials in
+`deployment/.targets/<name>.env` (mode 0600, git-ignored). It then offers to deploy and to create
+the first administrator. The password goes to the server over stdin, never in a file or command line.
+
+Afterwards:
+
+| Command | |
+|---|---|
+| `npm run deploy` | Deploy the current code to the target |
+| `npm run status` / `npm run logs [-- -f]` | State and server logs |
+| `npm run users -- -- list` | User administration (`create`, `reset-password`, `set-role`) |
+| `npm run rollback` | The previous release (SSH and Sprite targets; Fly and Compose explain how) |
+| `npm run update-certs` | SSH targets: upload renewed certificates |
+| `npm run targets` | List saved targets |
+
+With more than one target, add `-- --profile <name>` (e.g. `npm run deploy -- --profile home`), or
+pick one when asked.
+
+Each target's settings come from its `.env` file, so change them by running `npm run setup` again.
+The exception is SSH mode without setup (below), which keeps using `config/.env`.
+
+Vercel and Netlify aren't offered: their functions have no persistent disk, so changes to the SQLite
+database would be lost. Running there would need a hosted database and a rewrite of the data layer.
+
+## SSH host
+
+This is the original mode, and it works with or without setup: `npm run deploy -- --target host` reads
+`config/.env` as before. Parsimony runs on one host as two containers:
 
 * **frontend** (nginx): serves the web app, terminates HTTPS, and proxies `/api` to the backend. It's
   the only container with published ports.
@@ -80,7 +130,7 @@ directory. Deploys and rollbacks never touch it.
 ## Backups and restores
 
 The API snapshots the database to `/data/backups/` on every start, so every deploy makes one. The
-newest `BACKUP_KEEP` (default 10) are kept. To copy the live database off the host:
+newest `BACKUP_KEEP` (default 10) are kept. See also [off-site backups](#off-site-backups). To copy the live database off the host:
 
 ```bash
 ssh you@host 'docker cp parsimony-backend:/data/parsimony.sqlite -' > parsimony.tar   # finch cp on macOS
@@ -133,6 +183,111 @@ setup. The deploy CLI warns when it detects a Finch host without this configurat
 cd config && cp .env.example .env
 docker compose -p parsimony up -d --build
 ```
+
+## Other targets
+
+`npm run setup` handles everything below. The manual steps are here for reference, and for running
+without the setup tool. Fly and Compose use the single-container image
+([`dockerfiles/Dockerfile`](dockerfiles/Dockerfile), published as `ghcr.io/sinanour/parsimony` by the
+`Image` workflow when a `v*` tag is pushed). Sprites use no containers at all.
+
+### Fly.io Sprites
+
+A [Sprite](https://sprites.dev) is a persistent Linux VM that pauses after about 30 seconds without
+traffic and resumes on the next request (within a second or two), so a household's books cost
+almost nothing while nobody is looking at them. Its disk keeps the database between sleeps.
+
+Requirements: the `sprite` CLI (`curl -fsSL https://sprites.dev/install.sh | sh`, then `sprite login`),
+and a git checkout of this repository. Deploys use the **committed** `HEAD`. Use `npm run setup`, or the
+script directly:
+
+```bash
+deployment/sprite/parsimony-sprite.sh deploy             # or: -s my-books, or SPRITE_NAME=my-books
+```
+
+With setup, the settings come from the target's `.env` and are uploaded on every deploy (`--config`).
+Without it, they stay in `~/parsimony/config.env` on the Sprite, which you edit with `config`.
+
+On the Sprite this installs Node.js if the Sprite's own is older than 22.13, builds the web app,
+writes `~/parsimony/config.env` (first deploy only), and runs Parsimony as the Sprite service
+`parsimony` on port 8080, which the Sprite's HTTPS URL routes to. A newly created Sprite's URL is
+made public, since Parsimony signs users in itself. On a first install the script asks for the first
+administrator's email and password.
+
+| Command | What it does |
+|---|---|
+| `deploy` | Install the current commit and restart; rolls back if the new release isn't healthy |
+| `url` / `status` | The address; release, service state and recent backups |
+| `logs [-f]` | The server log |
+| `users list`, `users create --email E --role ADMINISTRATOR`, `users reset-password --email E` | User administration |
+| `config`, then `restart` | Edit and apply the settings (currency, `PUBLIC_URL`, SMTP, off-site backups, ...) |
+| `rollback` | Switch to the previous release (again to switch back) |
+| `backup [FILE]` | Download a fresh, consistent copy of the database |
+| `import-db FILE` | Replace the database, e.g. to move from another host (the old one is kept in `backups/`) |
+
+Notes:
+
+* Set `PUBLIC_URL` (from `url`) with `config` if you want password-reset emails.
+* `BACKUP_INTERVAL=24h` is preset, so the frequent restarts after sleeping don't rotate out your older
+  backups. `sprite checkpoint create` also snapshots the whole Sprite, if you want a point to return to
+  before an upgrade.
+* The Sprite's proxy isn't documented to overwrite client-sent `X-Real-IP`, so `TRUST_PROXY` stays
+  `false`. All visitors then share the per-IP sign-in limits, which is fine for a few users. Per-account
+  lockouts still apply.
+
+### Fly.io Machines
+
+[`fly.toml`](../fly.toml) runs one machine with a volume, stopped when idle and started by the next
+request. `npm run setup` creates the app and volume if needed, imports the settings as Fly secrets, and
+deploys with Fly's remote builder (no local Docker needed). By hand, from the repository root, with
+[`flyctl`](https://fly.io/docs/flyctl/install/):
+
+```bash
+fly launch --copy-config --no-deploy        # choose an app name and region
+fly volumes create parsimony_data --size 1  # in the same region
+fly deploy --ha=false                       # one machine: SQLite can't be shared between machines
+fly ssh console -C "sh -c 'cd /app && su-exec parsimony npm run users -- create --email you@example.com --role ADMINISTRATOR'"
+```
+
+Settings go in `[env]` in `fly.toml`; secrets (SMTP and S3 keys) go in with `fly secrets set NAME=value`.
+A setting removed in setup isn't unset on Fly; remove it with `fly secrets unset NAME --app <app>`.
+Fly snapshots volumes daily. Off-site backups are still worth setting up.
+
+### Docker Compose with Caddy
+
+For a VPS, home server or NAS that has a domain name pointing at it, with ports 80 and 443 reachable.
+[Caddy](https://caddyserver.com) gets and renews the certificate itself. Run `npm run setup` on that
+machine, or by hand:
+
+```bash
+cd deployment/compose
+cp .env.example .env          # set PARSIMONY_DOMAIN and PUBLIC_URL
+docker compose up -d          # add --build to build from this checkout instead of pulling the image
+docker compose exec -u parsimony parsimony npm run users -- create --email you@example.com --role ADMINISTRATOR
+```
+
+Upgrade with `docker compose pull && docker compose up -d`. Caddy overwrites the forwarded headers, so
+`TRUST_PROXY=true` is safe here.
+
+## Off-site backups
+
+The automatic backups (on start, and every `BACKUP_INTERVAL`) live next to the database, so they
+don't survive losing the disk. To also upload each one to S3-compatible storage, set:
+
+```bash
+BACKUP_S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com   # the service's endpoint, without the bucket
+BACKUP_S3_REGION=auto                                              # your bucket's region; "auto" for R2
+BACKUP_S3_BUCKET=parsimony-backups
+BACKUP_S3_ACCESS_KEY_ID=...
+BACKUP_S3_SECRET_ACCESS_KEY=...
+BACKUP_S3_PREFIX=parsimony/                                        # optional
+```
+
+This works with AWS S3 (`https://s3.<region>.amazonaws.com`), Cloudflare R2, Backblaze B2
+(`https://s3.<region>.backblazeb2.com`) and other services that accept path-style requests. Use a
+**private** bucket and a key that can only write to it, and set a lifecycle rule on the bucket to
+expire old backups. The backups are your full books, unencrypted. Upload failures are logged and never
+stop the server. Each upload is a single request, which is fine for databases up to a few gigabytes.
 
 ## Development
 

@@ -1,0 +1,41 @@
+# Parsimony on Fly.io Machines: one machine that stops when idle and starts on the next request, with
+# the database on a volume. See deployment/README.md ("Fly.io Machines") for the first-time commands.
+# `fly launch` replaces the app name and region below.
+
+app = "parsimony"
+primary_region = "yyz"
+
+[build]
+  dockerfile = "deployment/dockerfiles/Dockerfile"
+
+[env]
+  DATA_DIR = "/data"
+  # Fly's proxy terminates HTTPS. It doesn't overwrite a client-sent X-Real-IP, so the forwarded headers
+  # are not trusted; cookies are marked Secure explicitly instead.
+  TRUST_PROXY = "false"
+  COOKIE_SECURE = "true"
+  # The machine starts often; back up at most daily (and always before upgrades), keeping 30.
+  BACKUP_INTERVAL = "24h"
+  BACKUP_KEEP = "30"
+
+[mounts]
+  source = "parsimony_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 3001
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/api/health"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "15s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

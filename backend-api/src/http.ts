@@ -415,6 +415,8 @@ const MIME: Record<string, string> = {
   '.map': 'application/json',
 };
 
+const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.svg']);
+
 /** Serves the built web app with SPA fallback to index.html. */
 export function serveStatic(root: string, req: IncomingMessage, res: ServerResponse): boolean {
   if (!fs.existsSync(root)) return false;
@@ -431,10 +433,22 @@ export function serveStatic(root: string, req: IncomingMessage, res: ServerRespo
   if (!fs.existsSync(file)) return false;
   const ext = path.extname(file);
   const immutable = file.includes(`${path.sep}assets${path.sep}`);
-  res.writeHead(200, {
+  const headers: Record<string, string> = {
     'Content-Type': MIME[ext] ?? 'application/octet-stream',
     'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
-  });
-  fs.createReadStream(file).pipe(res);
+  };
+  // The build writes .br/.gz copies of large files (web-frontend/scripts/compress-dist.mjs); serve one the client accepts.
+  const accepted = String(req.headers['accept-encoding'] ?? '');
+  for (const [encoding, suffix] of [['br', '.br'], ['gzip', '.gz']] as const) {
+    if (new RegExp(`\\b${encoding}\\b`).test(accepted) && fs.existsSync(file + suffix)) {
+      file += suffix;
+      headers['Content-Encoding'] = encoding;
+      break;
+    }
+  }
+  if (COMPRESSIBLE.has(ext)) headers['Vary'] = 'Accept-Encoding';
+  res.writeHead(200, headers);
+  if (req.method === 'HEAD') res.end();
+  else fs.createReadStream(file).pipe(res);
   return true;
 }

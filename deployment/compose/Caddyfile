@@ -1,0 +1,10 @@
+# Caddy obtains and renews a certificate for PARSIMONY_DOMAIN automatically and redirects HTTP to HTTPS.
+{$PARSIMONY_DOMAIN} {
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	reverse_proxy parsimony:3001 {
+		# Caddy already replaces X-Forwarded-For/-Proto/-Host; X-Real-IP it would pass through from the
+		# client, so set it here (the API's per-IP sign-in limits read it).
+		header_up X-Real-IP {remote_host}
+	}
+}

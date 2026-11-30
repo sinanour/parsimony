@@ -23,7 +23,7 @@ Built with React + [Cloudscape](https://cloudscape.design/) and Node.js. Docs:
 ```
 backend-api/    API server, SQLite migrations, auth, statement parsers, tests
 web-frontend/   React single-page app
-deployment/     Dockerfiles, nginx, Compose, and a CLI that deploys to a host over SSH
+deployment/     Dockerfiles, nginx, Compose (+ Caddy), a CLI that deploys over SSH, and Fly.io Sprite scripts
 shared/         API types used by both sides
 docs/           Specification and design
 ```
@@ -48,21 +48,45 @@ The database is created at `data/parsimony.sqlite`. A backup is written to `data
 start (the newest 10 are kept). To use an existing database, point `DATABASE_PATH` at it. Missing
 tables are added, and existing data is left alone.
 
-## Deploy to a server
+## Deploy
 
-Parsimony runs as two containers (nginx + API) on any Linux host with Docker, or a Mac with Finch:
+Parsimony is one Node.js process and one SQLite file, so a very small machine is enough. The guided
+setup asks where to run it, checks the tools and sign-in that target needs, asks for its settings and
+credentials, and deploys:
 
 ```bash
-cd deployment
-npm install
-cp config/.env.example config/.env      # set ports, HTTPS, etc.
-# put your TLS certificate and key in config/certs/ (see config/README.md)
-npm run deploy -- --target you@your-server
+cd deployment && npm install
+npm run setup
 ```
 
-The CLI builds the images, copies them over SSH, starts them, waits for the health checks, and rolls
-back automatically if they fail. See [deployment/README.md](deployment/README.md) for rollback, logs,
-certificate renewal, macOS hosts and backups.
+| Target | Best for | Cost (approx.) |
+|---|---|---|
+| Fly.io Sprite | A few people, occasional use: sleeps when idle, wakes on the next visit | Pay per second of use |
+| Fly.io Machines | The same, from the Docker image, with Fly's daily volume snapshots | A few dollars a month |
+| Docker Compose + Caddy | Your own VPS, home server or NAS with a domain name; automatic HTTPS | The machine |
+| SSH host | Any Linux host or Mac with Docker/Finch; versioned releases, rollback, your own certificates | The machine |
+
+After setup, `npm run deploy`, `status`, `logs`, `users` and `rollback` work on the saved target (add
+`-- --profile <name>` when you have several). The original SSH mode still works without setup:
+`npm run deploy -- --target you@your-server` with `deployment/config/.env`. Details for each target
+are in [deployment/README.md](deployment/README.md).
+
+Vercel and Netlify aren't supported: their functions have no persistent disk, so the SQLite database
+would lose its changes.
+
+Whatever you choose, set up [off-site backups](deployment/README.md#off-site-backups) (setup offers
+it): the built-in ones live on the same disk as the database.
+
+### Docker
+
+The single-container image serves both the web app and the API:
+
+```bash
+docker run -d -p 127.0.0.1:3001:3001 -v parsimony-data:/data ghcr.io/sinanour/parsimony:latest
+```
+
+Put it behind something that terminates HTTPS before exposing it; the Compose + Caddy setup does that
+for you.
 
 ## Configuration
 
@@ -82,6 +106,9 @@ Settings come from environment variables. For local runs, put them in `.env` at 
 | `HEAVY_RATE_LIMIT_PER_MINUTE` | `30` | Per user: statement parse/commit, rule runs and dry runs, statement-format saves |
 | `IMPORT_MAX_RECORDS` | `10000` | Most records one statement parse or import commit may hold |
 | `RULES_MAX_PER_SCOPE` | `2000` | Most categorization rules per scope (personal / business) |
+| `BACKUP_KEEP` | `10` | Backups kept in `DATA_DIR/backups` |
+| `BACKUP_INTERVAL` | `0` | `0` backs up on every start. A duration such as `24h` backs up at most that often (and always before migrations), on start and while running; use it on hosts that sleep when idle |
+| `BACKUP_S3_ENDPOINT`, `_BUCKET`, `_REGION`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_PREFIX` | — | Also uploads each backup to S3-compatible storage (see [off-site backups](deployment/README.md#off-site-backups)) |
 | `TRUST_PROXY` | `false` | Set `true` only behind a reverse proxy that sets `X-Real-IP` / `X-Forwarded-Proto` / `X-Forwarded-Host` |
 
 ## Users and roles

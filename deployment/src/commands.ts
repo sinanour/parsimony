@@ -21,7 +21,7 @@ import {
   versionTag,
   type ReleaseState,
 } from './release';
-import { q, run, runVisible } from './shell';
+import { q, run, runVisible, type RunResult } from './shell';
 import { Ssh } from './ssh';
 import { LocalShell, type Shell } from './local';
 
@@ -364,6 +364,17 @@ export async function users(opts: CommonOptions & { args: string[] }, log: Log):
   try {
     const args = opts.args.map(q).join(' ');
     return await s.shell.interactive(`${s.rt.cli} exec -it -u parsimony parsimony-backend npm run --silent users -- ${args}`, true);
+  } finally {
+    s.shell.close();
+  }
+}
+
+/** Runs the user CLI without a terminal, `input` on its stdin, and returns its output (setup uses it). */
+export async function usersCapture(opts: CommonOptions & { args: string[]; input?: string }, log: Log): Promise<RunResult> {
+  const s = await open(opts, log);
+  try {
+    const args = opts.args.map(q).join(' ');
+    return await s.shell.exec(`${s.rt.cli} exec -i -u parsimony parsimony-backend npm run --silent users -- ${args}`, { input: opts.input ?? '' });
   } finally {
     s.shell.close();
   }
