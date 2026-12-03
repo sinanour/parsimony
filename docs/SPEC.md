@@ -137,13 +137,14 @@ is a separate package because only operators need it.
 * F5 — The built-in formats are seeded by a migration and can be edited like any other.
 
 ### 5.9 Reports
-* G1 — Huqúqu'lláh: edit the date range; show the payment estimate, expense summary by category and exemption class (ending in a totals row, each total under its column), and income by description.
-* G1a — Between the payment estimate and the expense summary, three charts of equal height sit side by side when the content area is at least 1120px wide and otherwise stack vertically, never in two columns:
-  1. *Income and spending* — a stacked vertical bar chart with two bars: *Income* (total income), and *Expenses* stacked from exempt, non-exempt and uncategorized expenses plus the estimated payment. An *Expenses* bar taller than the *Income* bar shows the period was overspent.
-  2. *Exempt expenses* — a donut of exempt expenses by category, with their total in the centre.
-  3. *Non-exempt expenses* — a donut of non-exempt expenses by category, with their total in the centre.
+* G1 — Huqúqu'lláh: edit the date range; show the payment estimate, then income by description (ending in a totals row), then the expense summary by category and exemption class (ending in a totals row, each total under its column).
+* G1a — Between the payment estimate and the income table, four charts of equal height: four side by side when the content area is at least 1280px wide, two by two when it is at least 912px wide, and otherwise stacked vertically:
+  1. *Income and expenses* — a stacked vertical bar chart with two bars: *Income*, stacked from reviewed income and unreviewed deposits, and *Expenses*, stacked from exempt and non-exempt expenses, the estimated payment and uncategorized expenses. An *Expenses* bar taller than the *Income* bar shows the period was overspent.
+  2. *Income* — a donut of reviewed income by source, with its total in the centre: income by description, as in the income table (an empty description is shown as *No description*).
+  3. *Exempt expenses* — a donut of exempt expenses by category, with their total in the centre.
+  4. *Non-exempt expenses* — a donut of non-exempt expenses by category, with their total in the centre.
 
-  Each chart shows an empty state when it has nothing to show. The expense charts show at most seven slices: categories under 3% of the chart's total, and any past the sixth largest, are grouped into an *Other* slice whose popover lists them. *Other* is used only when it would group at least two categories.
+  On the bar chart, unreviewed deposits count the same amount as the payment estimate's *Unreviewed income*, and reviewed deposits with no income (transfers) are left out. Unreviewed deposits and uncategorized expenses share one legend entry, *Uncategorized*, which is always gray and always the last series, so it tops both bars. The donuts leave out unreviewed deposits and uncategorized expenses. Each chart shows an empty state when it has nothing to show. The donuts show at most seven slices: slices under 3% of the chart's total, and any past the sixth largest, are grouped into an *Other* slice whose popover lists them. *Other* is used only when it would group at least two of them.
 * G2 — Business: edit the date range; table of business transactions with CSV download for the accountant.
 * G3 — Payment totals by year and payee, filterable by year and by scope with a *Personal / Corporate / All* segmented control (default *All*), as on the transaction lists. Scope follows the paying account's `is_corporate` flag.
 * G4 — Statement coverage per account.

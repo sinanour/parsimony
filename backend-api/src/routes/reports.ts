@@ -229,14 +229,6 @@ export const reportRoutes: RouteModule = (r, { db }) => {
         category: String(x.category ?? ''),
         total: Number(x.total),
       })),
-      exemptionsByAccount: db
-        .all('SELECT * FROM vw_huquq_exemptions_for_date_range WHERE is_corporate = 0')
-        .map((x) => ({
-          accountName: String(x.account_name),
-          category: String(x.category ?? ''),
-          totalAmount: Number(x.total_amount),
-          totalExemption: Number(x.total_exemption),
-        })),
       income: db.all('SELECT * FROM vw_huquq_income_for_date_range WHERE is_corporate = 0').map((x) => ({
         description: String(x.description ?? ''),
         totalIncome: Number(x.total_income),

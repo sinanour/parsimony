@@ -3,14 +3,14 @@ import BarChart, { type BarChartProps } from '@cloudscape-design/components/bar-
 import Box from '@cloudscape-design/components/box';
 import Container from '@cloudscape-design/components/container';
 import ContentLayout from '@cloudscape-design/components/content-layout';
-import ExpandableSection from '@cloudscape-design/components/expandable-section';
 import Grid from '@cloudscape-design/components/grid';
 import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import PieChart, { type PieChartProps } from '@cloudscape-design/components/pie-chart';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table from '@cloudscape-design/components/table';
-import { UNCATEGORIZED } from '../../../shared/types';
+import { colorChartsStatusNeutral } from '@cloudscape-design/design-tokens';
+import { INCOME_NO_DESCRIPTION, UNCATEGORIZED } from '../../../shared/types';
 import { api } from '../api/client';
 import { RouterLink } from '../components/common';
 import { RangeEditor } from '../components/RangeEditor';
@@ -43,20 +43,19 @@ const right =(n: number, bold = false) => (
 /** `grouped` lists the categories folded into an "Other" slice. */
 type Slice = PieChartProps.Datum & { grouped?: string[] };
 
-/** Most category slices a chart shows, counting "Other". */
+/** Most slices a chart shows, counting "Other". */
 const MAX_SLICES = 7;
-/** Categories below this share of the chart's total go into "Other". */
+/** Slices below this share of the chart's total go into "Other". */
 const MIN_SHARE = 0.03;
+/** Legend entry for uncategorized expenses and unreviewed income on the bar chart. */
+const UNCATEGORIZED_TITLE = 'Uncategorized';
 
 /**
- * Category slices for one exemption class, largest first; non-positive totals can't be drawn.
- * Small categories are grouped into "Other", but only when that groups at least two of them.
+ * Slices largest first; non-positive totals can't be drawn. Small slices are grouped into
+ * "Other", but only when that groups at least two of them.
  */
-function slicesFor(rows: CategoryRow[], key: 'exempt' | 'nonExempt'): Slice[] {
-  const all = rows
-    .filter((c) => c[key] > 0)
-    .map((c) => ({ title: c.category, value: c[key] }))
-    .sort((a, b) => b.value - a.value);
+function toSlices(items: { title: string; value: number }[]): Slice[] {
+  const all = items.filter((x) => x.value > 0).sort((a, b) => b.value - a.value);
   const total = all.reduce((s, x) => s + x.value, 0);
   let keep = all.findIndex((x, i) => i >= MAX_SLICES - 1 || x.value < total * MIN_SHARE);
   if (keep === -1 || all.length - keep < 2) return all;
@@ -68,9 +67,12 @@ function slicesFor(rows: CategoryRow[], key: 'exempt' | 'nonExempt'): Slice[] {
   ];
 }
 
+/** Category slices for one exemption class. */
+const slicesFor = (rows: CategoryRow[], key: 'exempt' | 'nonExempt') => toSlices(rows.map((c) => ({ title: c.category, value: c[key] })));
+
 const share = (v: number, sum: number) => `${sum ? ((v / sum) * 100).toFixed(1) : 0}%`;
 
-function Donut({ title, data, total, totalLabel, loading }: { title: string; data: Slice[]; total: number; totalLabel: string; loading: boolean }) {
+function Donut({ title, data, total, totalLabel, noun, loading }: { title: string; data: Slice[]; total: number; totalLabel: string; noun: string; loading: boolean }) {
   return (
     <Container fitHeight header={<Header variant="h2">{title}</Header>}>
       <PieChart
@@ -86,7 +88,7 @@ function Donut({ title, data, total, totalLabel, loading }: { title: string; dat
         detailPopoverContent={(d, sum) => [
           { key: 'Amount', value: formatMoney(d.value) },
           { key: 'Share', value: share(d.value, sum) },
-          ...(d.grouped ? [{ key: `${d.grouped.length} categories`, value: d.grouped.join(', ') }] : []),
+          ...(d.grouped ? [{ key: `${d.grouped.length} ${noun}`, value: d.grouped.join(', ') }] : []),
         ]}
         ariaLabel={title}
         loadingText="Loading chart"
@@ -138,18 +140,31 @@ export default function HuquqReportPage() {
   const p = r?.payment;
 
   // Income on the left; expenses plus the estimated payment stacked on the right, so the
-  // right bar standing taller than the left one means the period was overspent.
+  // right bar standing taller than the left one means the period was overspent. One gray
+  // "Uncategorized" series (unreviewed deposits, uncategorized expenses) goes last so it tops
+  // both bars.
   const spendingSeries = useMemo<BarChartProps<string>['series']>(() => {
     if (!p) return [];
-    const bar = (title: string, x: string, y: number) => ({ type: 'bar' as const, title, data: [{ x, y }], valueFormatter: formatMoney });
+    const bar = (title: string, points: [string, number][], color?: string) => ({
+      type: 'bar' as const,
+      title,
+      data: points.filter(([, y]) => y > 0).map(([x, y]) => ({ x, y })),
+      valueFormatter: formatMoney,
+      ...(color ? { color } : {}),
+    });
     return [
-      bar('Income', 'Income', p.totalIncome),
-      bar('Exempt', 'Expenses', totals.exempt),
-      bar('Non-exempt', 'Expenses', totals.nonExempt),
-      bar('Uncategorized', 'Expenses', totals.uncategorized),
-      bar('Estimated payment', 'Expenses', p.estimatedPayment),
-    ].filter((b) => b.data[0].y > 0);
+      bar('Income', [['Income', p.totalIncome]]),
+      bar('Exempt', [['Expenses', totals.exempt]]),
+      bar('Non-exempt', [['Expenses', totals.nonExempt]]),
+      bar('Estimated payment', [['Expenses', p.estimatedPayment]]),
+      bar(UNCATEGORIZED_TITLE, [['Income', p.uncategorizedIncome], ['Expenses', totals.uncategorized]], colorChartsStatusNeutral),
+    ].filter((b) => b.data.length > 0);
   }, [p, totals]);
+  // Reviewed income by description; unreviewed deposits appear only on the bar chart.
+  const incomeSlices = useMemo(
+    () => toSlices(incomeRows.map((i) => ({ title: i.description || INCOME_NO_DESCRIPTION, value: i.totalIncome }))),
+    [incomeRows],
+  );
   const exemptSlices = useMemo(() => slicesFor(byCategory, 'exempt'), [byCategory]);
   const nonExemptSlices = useMemo(() => slicesFor(byCategory, 'nonExempt'), [byCategory]);
   const sum = (d: Slice[]) => d.reduce((s, x) => s + x.value, 0);
@@ -200,9 +215,9 @@ export default function HuquqReportPage() {
           )}
         </Container>
 
-        {/* One column, or three: never two. Grid breakpoints track the content width. */}
-        <Grid gridDefinition={[0, 1, 2].map(() => ({ colspan: { default: 12, m: 4 } }))}>
-          <Container fitHeight header={<Header variant="h2">Income and spending</Header>}>
+        {/* One column, two by two, or four across. Grid breakpoints track the content width. */}
+        <Grid gridDefinition={[0, 1, 2, 3].map(() => ({ colspan: { default: 12, s: 6, l: 3 } }))}>
+          <Container fitHeight header={<Header variant="h2">Income and expenses</Header>}>
             <BarChart
               series={spendingSeries}
               xDomain={['Income', 'Expenses']}
@@ -213,7 +228,7 @@ export default function HuquqReportPage() {
               fitHeight
               statusType={report.loading ? 'loading' : 'finished'}
               loadingText="Loading chart"
-              ariaLabel="Income and spending"
+              ariaLabel="Income and expenses"
               i18nStrings={{ yTickFormatter: (v) => formatMoney(v) }}
               empty={
                 <Box textAlign="center" color="inherit">
@@ -222,9 +237,23 @@ export default function HuquqReportPage() {
               }
             />
           </Container>
-          <Donut title="Exempt expenses" data={exemptSlices} total={sum(exemptSlices)} totalLabel="Exempt" loading={report.loading} />
-          <Donut title="Non-exempt expenses" data={nonExemptSlices} total={sum(nonExemptSlices)} totalLabel="Non-exempt" loading={report.loading} />
+          <Donut title="Income" data={incomeSlices} total={sum(incomeSlices)} totalLabel="Income" noun="sources" loading={report.loading} />
+          <Donut title="Exempt expenses" data={exemptSlices} total={sum(exemptSlices)} totalLabel="Exempt" noun="categories" loading={report.loading} />
+          <Donut title="Non-exempt expenses" data={nonExemptSlices} total={sum(nonExemptSlices)} totalLabel="Non-exempt" noun="categories" loading={report.loading} />
         </Grid>
+
+        <Table<IncomeRow>
+          variant="container"
+          loading={report.loading}
+          // Same totals-row treatment as the expenses table below.
+          items={incomeRows.length ? [...incomeRows, incomeTotal] : []}
+          trackBy={(i) => (i.isTotal ? '\u0000total' : i.description)}
+          header={<Header variant="h2" counter={`(${incomeRows.length})`}>Income (reviewed deposits)</Header>}
+          columnDefinitions={[
+            { id: 'description', header: 'Description', cell: (i) => (i.isTotal ? <Box fontWeight="bold">{i.description}</Box> : i.description), isRowHeader: true },
+            { id: 'total', header: 'Income', cell: (i) => right(i.totalIncome, i.isTotal) },
+          ]}
+        />
 
         <Table<CategoryRow>
           variant="container"
@@ -241,32 +270,6 @@ export default function HuquqReportPage() {
             { id: 'uncategorized', header: 'Uncategorized', cell: (c) => (c.uncategorized || c.isTotal ? right(c.uncategorized, c.isTotal) : '') },
           ]}
         />
-
-        <Table<IncomeRow>
-          variant="container"
-          loading={report.loading}
-          // Same totals-row treatment as the expenses table above.
-          items={incomeRows.length ? [...incomeRows, incomeTotal] : []}
-          trackBy={(i) => (i.isTotal ? '\u0000total' : i.description)}
-          header={<Header variant="h2" counter={`(${incomeRows.length})`}>Income (reviewed deposits)</Header>}
-          columnDefinitions={[
-            { id: 'description', header: 'Description', cell: (i) => (i.isTotal ? <Box fontWeight="bold">{i.description}</Box> : i.description), isRowHeader: true },
-            { id: 'total', header: 'Income', cell: (i) => right(i.totalIncome, i.isTotal) },
-          ]}
-        />
-
-        <ExpandableSection variant="container" headerText="Exemptions by account and category" headerCounter={`(${r?.exemptionsByAccount.length ?? 0})`}>
-          <Table
-            variant="embedded"
-            items={r?.exemptionsByAccount ?? []}
-            columnDefinitions={[
-              { id: 'account', header: 'Account', cell: (x) => x.accountName, isRowHeader: true },
-              { id: 'category', header: 'Category', cell: (x) => x.category || 'Uncategorized' },
-              { id: 'amount', header: 'Total amount', cell: (x) => right(x.totalAmount) },
-              { id: 'exemption', header: 'Exempt', cell: (x) => right(x.totalExemption) },
-            ]}
-          />
-        </ExpandableSection>
       </SpaceBetween>
     </ContentLayout>
   );

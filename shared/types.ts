@@ -423,7 +423,6 @@ export interface HuquqReport {
     maxPayment: number;
   } | null;
   expenseSummary: { exemptionClassification: string; category: string; total: number }[];
-  exemptionsByAccount: { accountName: string; category: string; totalAmount: number; totalExemption: number }[];
   income: { description: string; totalIncome: number }[];
 }
 
