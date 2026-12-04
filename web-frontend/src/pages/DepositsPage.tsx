@@ -148,6 +148,7 @@ export default function DepositsPage() {
   const [selected, setSelected] = useState<Deposit[]>([]);
   const [addOpen, setAddOpen] = useState(false);
   const [deleting, setDeleting] = useState<Deposit[]>([]);
+  const [toggling, setToggling] = useState<ReadonlySet<number>>(new Set());
 
   const result = useAsync(
     () =>
@@ -196,6 +197,22 @@ export default function DepositsPage() {
       result.reload();
     } catch (e) {
       notifyError(e);
+    }
+  };
+
+  // One-click review toggle (T5): flips only the reviewed flag and keeps the income amount.
+  const toggleReviewed = async (d: Deposit) => {
+    setToggling((t) => new Set(t).add(d.depositIdx));
+    try {
+      replaceItem(await api.deposits.patch(d.depositIdx, { reviewed: !d.reviewed }));
+    } catch (e) {
+      notifyError(e);
+    } finally {
+      setToggling((t) => {
+        const next = new Set(t);
+        next.delete(d.depositIdx);
+        return next;
+      });
     }
   };
 
@@ -325,9 +342,10 @@ export default function DepositsPage() {
           {
             id: 'reviewed',
             header: 'Status',
-            width: 130,
-            cell: (d) =>
-              !d.reviewed ? (
+            sortingField: 'status',
+            width: 200,
+            cell: (d) => {
+              const status = !d.reviewed ? (
                 <StatusIndicator type="warning">Unreviewed</StatusIndicator>
               ) : d.incomeAmount === 0 ? (
                 <StatusIndicator type="stopped">Transfer</StatusIndicator>
@@ -335,7 +353,22 @@ export default function DepositsPage() {
                 <StatusIndicator type="info">Partly income</StatusIndicator>
               ) : (
                 <StatusIndicator type="success">Income</StatusIndicator>
-              ),
+              );
+              if (!canEdit) return status;
+              const label = d.reviewed ? 'Mark as unreviewed' : 'Mark as reviewed';
+              return (
+                <SpaceBetween direction="horizontal" size="xxs" alignItems="center">
+                  <Button
+                    variant="inline-icon"
+                    iconName={d.reviewed ? 'undo' : 'check'}
+                    ariaLabel={`${label}: ${d.description ?? 'deposit'}`}
+                    loading={toggling.has(d.depositIdx)}
+                    onClick={() => toggleReviewed(d)}
+                  />
+                  {status}
+                </SpaceBetween>
+              );
+            },
           },
           { id: 'account', header: 'Account', cell: (d) => d.accountName, sortingField: 'accountName', width: 220 },
           { id: 'comment', header: 'Comment', cell: (d) => d.comment ?? '', width: 240, editConfig: textEditor('Comment', (d) => d.comment, TEXT_LIMITS.comment) },

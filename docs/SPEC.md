@@ -108,7 +108,7 @@ is a separate package because only operators need it.
 * T2 — Inline edit of category (suggestions from existing categories for the scope) and exemption; edit of comment.
 * T3 — Bulk edit: select rows → set category and/or exemption.
 * T4 — "Create rule from transaction": opens the rule editor pre-filled with a filter derived from the description.
-* T5 — Deposits list with the same filters, plus a *Reviewed*/*Unreviewed* status multiselect in place of the category filter. Edit income amount, reviewed flag, description and comment. Bulk actions: *Mark as income* (income = amount, reviewed) and *Mark as transfer* (income = 0, reviewed, comment "Transfer").
+* T5 — Deposits list with the same filters, plus a *Reviewed*/*Unreviewed* status multiselect in place of the category filter. Also sortable by income amount and by status, ordered *Unreviewed*, *Transfer*, *Partly income*, *Income* (ascending). Edit income amount, reviewed flag, description and comment. Bulk actions: *Mark as income* (income = amount, reviewed) and *Mark as transfer* (income = 0, reviewed, comment "Transfer"). For editors, each row's status cell also has a one-click button that toggles that deposit's reviewed flag, leaving its income amount unchanged; it duplicates *Mark as unreviewed* and the reviewed flag edit for convenience, and the *Actions* menu keeps every action.
 * T6 — Manual entry of an expense or deposit (cash, corrections), and delete.
 * T7 — Exemptions shown in human form (e.g. "100%", "90%", "$20.00") along with the exempt amount.
 

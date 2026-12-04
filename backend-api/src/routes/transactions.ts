@@ -138,7 +138,7 @@ const EXPENSE_COLUMNS: Record<string, string> = {
 const depositQuery = baseQuery.extend({
   /** Repeatable. Absent means both; present but empty matches nothing. */
   reviewed: z.array(z.enum(['reviewed', 'unreviewed'])).max(2).optional(),
-  sort: z.enum(['transactionDate', 'amount', 'description', 'incomeAmount', 'accountName']).default('transactionDate'),
+  sort: z.enum(['transactionDate', 'amount', 'description', 'incomeAmount', 'status', 'accountName']).default('transactionDate'),
 });
 
 const depositSort = (sort: string, u: AuthUser | null): string =>
@@ -146,6 +146,8 @@ const depositSort = (sort: string, u: AuthUser | null): string =>
     transactionDate: 'd.transaction_date',
     amount: 'd.amount',
     incomeAmount: 'd.income_amount',
+    // The displayed status, ascending: Unreviewed, Transfer, Partly income, Income.
+    status: 'CASE WHEN d.reviewed = 0 THEN 0 WHEN d.income_amount = 0 THEN 1 WHEN d.income_amount < d.amount THEN 2 ELSE 3 END',
     description: `${visibleSql('d.description', u)} COLLATE NOCASE`,
     accountName: visibleSql('a.name', u),
   })[sort]!;

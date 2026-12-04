@@ -186,6 +186,17 @@ describe('expenses & deposits', () => {
     assert.equal((await api('GET', '/api/deposits?reviewed=')).data.total, 0);
     assert.equal((await api('GET', '/api/deposits?reviewed=bogus')).status, 400);
   });
+  test('sorts deposits by displayed status', async () => {
+    const rank = (d: { reviewed: boolean; incomeAmount: number; amount: number }) =>
+      !d.reviewed ? 0 : d.incomeAmount === 0 ? 1 : d.incomeAmount < d.amount ? 2 : 3;
+    for (const dir of ['asc', 'desc']) {
+      const r = await api('GET', `/api/deposits?sort=status&dir=${dir}&pageSize=500`);
+      assert.equal(r.status, 200);
+      const ranks = r.data.items.map(rank) as number[];
+      const sorted = [...ranks].sort((a, b) => (dir === 'asc' ? a - b : b - a));
+      assert.deepEqual(ranks, sorted, dir);
+    }
+  });
   test('computes exempt amount for fraction and dollar exemptions', async () => {
     const d = await api('GET', `/api/expenses/${t.ids!.dollarExemptExpense}`);
     assert.equal(d.data.exemption, 20);
