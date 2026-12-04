@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import BarChart, { type BarChartProps } from '@cloudscape-design/components/bar-chart';
 import Box from '@cloudscape-design/components/box';
 import Container from '@cloudscape-design/components/container';
@@ -8,7 +8,7 @@ import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import PieChart, { type PieChartProps } from '@cloudscape-design/components/pie-chart';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import Table from '@cloudscape-design/components/table';
+import Table, { type TableProps } from '@cloudscape-design/components/table';
 import { colorChartsStatusNeutral } from '@cloudscape-design/design-tokens';
 import { INCOME_NO_DESCRIPTION, UNCATEGORIZED } from '../../../shared/types';
 import { api } from '../api/client';
@@ -23,6 +23,8 @@ interface CategoryRow {
   exempt: number;
   nonExempt: number;
   uncategorized: number;
+  /** exempt + nonExempt + uncategorized. */
+  total: number;
   /** The column-totals row at the bottom of the table. */
   isTotal?: boolean;
 }
@@ -34,7 +36,23 @@ interface IncomeRow {
   isTotal?: boolean;
 }
 
-const right =(n: number, bold = false) => (
+interface Sorting<T> {
+  col: TableProps.SortingColumn<T>;
+  desc: boolean;
+}
+
+/** Rows sorted by the column's field: numbers numerically, text by locale. */
+function sortRows<T>(rows: T[], { col, desc }: Sorting<T>): T[] {
+  const field = col.sortingField as keyof T;
+  return [...rows].sort((a, b) => {
+    const x = a[field];
+    const y = b[field];
+    const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x ?? '').localeCompare(String(y ?? ''));
+    return desc ? -c : c;
+  });
+}
+
+const right = (n: number, bold = false) => (
   <Box textAlign="right" fontWeight={bold ? 'bold' : undefined}>
     {formatMoney(n)}
   </Box>
@@ -112,21 +130,23 @@ export default function HuquqReportPage() {
     const m = new Map<string, CategoryRow>();
     for (const s of r?.expenseSummary ?? []) {
       const key = s.category || 'Uncategorized';
-      const row = m.get(key) ?? { category: key, exempt: 0, nonExempt: 0, uncategorized: 0 };
+      const row = m.get(key) ?? { category: key, exempt: 0, nonExempt: 0, uncategorized: 0, total: 0 };
       if (s.exemptionClassification === 'Exempt') row.exempt += s.total;
       else if (s.exemptionClassification === 'Non-Exempt') row.nonExempt += s.total;
       else row.uncategorized += s.total;
+      row.total += s.total;
       m.set(key, row);
     }
-    return [...m.values()].sort((a, b) => b.exempt + b.nonExempt - (a.exempt + a.nonExempt));
+    return [...m.values()];
   }, [r]);
 
   const totals = useMemo<CategoryRow>(() => {
-    const t: CategoryRow = { category: 'Total', exempt: 0, nonExempt: 0, uncategorized: 0, isTotal: true };
+    const t: CategoryRow = { category: 'Total', exempt: 0, nonExempt: 0, uncategorized: 0, total: 0, isTotal: true };
     for (const c of byCategory) {
       t.exempt += c.exempt;
       t.nonExempt += c.nonExempt;
       t.uncategorized += c.uncategorized;
+      t.total += c.total;
     }
     return t;
   }, [byCategory]);
@@ -136,6 +156,12 @@ export default function HuquqReportPage() {
     () => ({ description: 'Total', totalIncome: incomeRows.reduce((s, i) => s + i.totalIncome, 0), isTotal: true }),
     [incomeRows],
   );
+
+  // Both tables default to their dollar total, largest first (G1b).
+  const [incomeSorting, setIncomeSorting] = useState<Sorting<IncomeRow>>({ col: { sortingField: 'totalIncome' }, desc: true });
+  const [categorySorting, setCategorySorting] = useState<Sorting<CategoryRow>>({ col: { sortingField: 'total' }, desc: true });
+  const sortedIncome = useMemo(() => sortRows(incomeRows, incomeSorting), [incomeRows, incomeSorting]);
+  const sortedCategories = useMemo(() => sortRows(byCategory, categorySorting), [byCategory, categorySorting]);
 
   const p = r?.payment;
 
@@ -246,28 +272,35 @@ export default function HuquqReportPage() {
           variant="container"
           loading={report.loading}
           // Same totals-row treatment as the expenses table below.
-          items={incomeRows.length ? [...incomeRows, incomeTotal] : []}
+          items={sortedIncome.length ? [...sortedIncome, incomeTotal] : []}
+          sortingColumn={incomeSorting.col}
+          sortingDescending={incomeSorting.desc}
+          onSortingChange={(e) => setIncomeSorting({ col: e.detail.sortingColumn, desc: !!e.detail.isDescending })}
           trackBy={(i) => (i.isTotal ? '\u0000total' : i.description)}
           header={<Header variant="h2" counter={`(${incomeRows.length})`}>Income (reviewed deposits)</Header>}
           columnDefinitions={[
-            { id: 'description', header: 'Description', cell: (i) => (i.isTotal ? <Box fontWeight="bold">{i.description}</Box> : i.description), isRowHeader: true },
-            { id: 'total', header: 'Income', cell: (i) => right(i.totalIncome, i.isTotal) },
+            { id: 'description', header: 'Description', cell: (i) => (i.isTotal ? <Box fontWeight="bold">{i.description}</Box> : i.description), sortingField: 'description', isRowHeader: true },
+            { id: 'total', header: 'Income', cell: (i) => right(i.totalIncome, i.isTotal), sortingField: 'totalIncome' },
           ]}
         />
 
         <Table<CategoryRow>
           variant="container"
           loading={report.loading}
-          // Column totals go in a last row so each lines up under its column; the table isn't
-          // sortable, so the row stays at the bottom.
-          items={byCategory.length ? [...byCategory, totals] : []}
+          // Column totals go in a last row so each lines up under its column. Rows are sorted
+          // here, before the totals row is appended, so it stays at the bottom.
+          items={sortedCategories.length ? [...sortedCategories, totals] : []}
+          sortingColumn={categorySorting.col}
+          sortingDescending={categorySorting.desc}
+          onSortingChange={(e) => setCategorySorting({ col: e.detail.sortingColumn, desc: !!e.detail.isDescending })}
           trackBy={(c) => (c.isTotal ? '\u0000total' : c.category)}
           header={<Header variant="h2" counter={`(${byCategory.length})`}>Expenses by category</Header>}
           columnDefinitions={[
-            { id: 'category', header: 'Category', cell: (c) => (c.isTotal ? <Box fontWeight="bold">{c.category}</Box> : c.category), isRowHeader: true },
-            { id: 'exempt', header: 'Exempt', cell: (c) => right(c.exempt, c.isTotal) },
-            { id: 'nonExempt', header: 'Non-exempt', cell: (c) => right(c.nonExempt, c.isTotal) },
-            { id: 'uncategorized', header: 'Uncategorized', cell: (c) => (c.uncategorized || c.isTotal ? right(c.uncategorized, c.isTotal) : '') },
+            { id: 'category', header: 'Category', cell: (c) => (c.isTotal ? <Box fontWeight="bold">{c.category}</Box> : c.category), sortingField: 'category', isRowHeader: true },
+            { id: 'exempt', header: 'Exempt', cell: (c) => right(c.exempt, c.isTotal), sortingField: 'exempt' },
+            { id: 'nonExempt', header: 'Non-exempt', cell: (c) => right(c.nonExempt, c.isTotal), sortingField: 'nonExempt' },
+            { id: 'uncategorized', header: 'Uncategorized', cell: (c) => (c.uncategorized || c.isTotal ? right(c.uncategorized, c.isTotal) : ''), sortingField: 'uncategorized' },
+            { id: 'total', header: 'Total', cell: (c) => right(c.total, c.isTotal), sortingField: 'total' },
           ]}
         />
       </SpaceBetween>

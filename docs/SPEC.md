@@ -137,7 +137,8 @@ is a separate package because only operators need it.
 * F5 — The built-in formats are seeded by a migration and can be edited like any other.
 
 ### 5.9 Reports
-* G1 — Huqúqu'lláh: edit the date range; show the payment estimate, then income by description (ending in a totals row), then the expense summary by category and exemption class (ending in a totals row, each total under its column).
+* G1 — Huqúqu'lláh: edit the date range; show the payment estimate, then income by description (ending in a totals row), then the expense summary by category with *Exempt*, *Non-exempt*, *Uncategorized* and *Total* columns, where *Total* is the sum of the row's other three (ending in a totals row, each total under its column).
+* G1b — Every column of the income and expense tables is sortable. Both default to their total dollar amount (*Income*, *Total*) in descending order. The totals row stays last whatever the sort.
 * G1a — Between the payment estimate and the income table, four charts of equal height: four side by side when the content area is at least 1280px wide, two by two when it is at least 912px wide, and otherwise stacked vertically:
   1. *Income and expenses* — a stacked vertical bar chart with two bars: *Income*, stacked from reviewed income and unreviewed deposits, and *Expenses*, stacked from exempt and non-exempt expenses, the estimated payment and uncategorized expenses. An *Expenses* bar taller than the *Income* bar shows the period was overspent.
   2. *Income* — a donut of reviewed income by source, with its total in the centre: income by description, as in the income table (an empty description is shown as *No description*).
