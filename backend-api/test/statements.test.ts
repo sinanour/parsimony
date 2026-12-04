@@ -176,16 +176,34 @@ describe('statement formats', () => {
         [320, 760, H, '00011-1234567'],
         [40, 740, H, 'From December 15, 2025 to January 14, 2026'],
         [40, 720, H, 'Total deposits into your account'],
-        [400, 720, H, '+ 4,201.23'],
+        [400, 720, H, '+ 4,227.23'],
         [40, 705, H, 'Total withdrawals from your account'],
-        [320, 705, H, '- 1,165.00'],
+        [320, 705, H, '- 1,565.00'],
         [600, 400, 7, 'ROTATED MARGIN NOTE', [0, 1, -1, 0]],
         ...row(680, ['20 Dec', 'Payroll Deposit ACME', '', '4,200.00', '5,000.00']),
         ...row(665, ['', 'Bill payment', '140.00']),
+        // A line after the amounts isn't part of that transaction, and a date starts a new one.
         ...row(652, ['', 'CITY HYDRO']),
         ...row(640, ['02 Jan', 'Cheque', '1,000.00']),
+        // Wrapped descriptions put the amounts on their last line.
+        ...row(625, ['', 'e-Transfer - Autodeposit NA LI']),
+        ...row(615, ['', 'C1A2zcvGRGpN', '', '26.00']),
+        // The first line comes from the next day's date row.
+        ...row(600, ['03 Jan', 'e-Transfer sent']),
+        ...row(590, ['', 'Jane Doe', '200.00', '', '5,026.00']),
+        ...row(575, ['', 'Online Banking payment - 1234']),
+        ...row(565, ['', 'CITY HYDRO REF', '100.00']),
+        // A description that runs onto the next page, and is cut off by its table header.
+        ...row(550, ['', 'e-Transfer sent']),
       ],
-      [...row(700, ['10 Jan', 'Interest paid', '', '1.23'], true), ...row(690, ['', 'Service fee', '25.00'], true)],
+      [
+        ...row(720, ['Date', 'Description', 'Withdrawals ($)', 'Deposits ($)'], true),
+        ...row(710, ['', 'Opening Balance', '', '', '9.99'], true),
+        ...row(700, ['10 Jan', 'Interest paid', '', '1.23'], true),
+        ...row(690, ['', 'Service fee', '25.00'], true),
+        ...row(675, ['', 'e-Transfer sent', '', '', ''], true),
+        ...row(665, ['', 'Bob Smith ABC123', '100.00'], true),
+      ],
     ]);
     const r = await parseStatementFile(db, 'RBC Banking Jan.pdf', pdf);
     assert.equal(r.formatName, 'RBC bank account (PDF)');
@@ -196,8 +214,12 @@ describe('statement formats', () => {
         ['deposit', '2025-12-20', 'Payroll Deposit Acme', 4200, ids.chequing],
         ['expense', '2025-12-20', 'Bill Payment', 140, ids.chequing],
         ['expense', '2026-01-02', 'Cheque', 1000, ids.chequing],
+        ['deposit', '2026-01-02', 'E-transfer - Autodeposit Na Li C1a2zcvgrgpn', 26, ids.chequing],
+        ['expense', '2026-01-03', 'E-transfer Sent Jane Doe', 200, ids.chequing],
+        ['expense', '2026-01-03', 'Online Banking Payment - 1234 City Hydro Ref', 100, ids.chequing],
         ['deposit', '2026-01-10', 'Interest', 1.23, ids.chequing],
         ['expense', '2026-01-10', 'Service Fee', 25, ids.chequing],
+        ['expense', '2026-01-10', 'E-transfer Sent Bob Smith Abc123', 100, ids.chequing],
       ],
     );
   });
@@ -214,6 +236,7 @@ describe('statement formats', () => {
         ...row(680, ['DEC 16', 'DEC 17', 'COFFEE SHOP', '4.50']),
         ...row(668, ['DEC 18', 'DEC 19', 'PAYMENT - THANK YOU', '-500.00']),
         ...row(656, ['JAN 05', 'JAN 06', 'AIRLINE TICKET', '']),
+        // A description that wraps before its amount.
         ...row(645, ['', '', 'FLIGHT 123', '1,000.00']),
       ],
       [...row(700, ['JAN 10', 'JAN 11', 'GROCER', '50.00'])],
@@ -223,7 +246,7 @@ describe('statement formats', () => {
       r.records.map((x) => [x.transactionDate, x.description, x.amount]),
       [
         ['2025-12-17', 'Coffee Shop', 4.5],
-        ['2026-01-06', 'Airline Ticket', 1000],
+        ['2026-01-06', 'Airline Ticket Flight 123', 1000],
         ['2026-01-11', 'Grocer', 50],
       ],
     );

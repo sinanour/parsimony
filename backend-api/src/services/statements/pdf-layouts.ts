@@ -67,8 +67,13 @@ const rbcBankStatement: PdfLayout = {
     let expectedWithdrawals: number | null = null;
     let deposits = 0;
     let withdrawals = 0;
+    // A description that wraps puts its amounts on its last line ("e-Transfer - Autodeposit NA LI" over
+    // "C1A2zcvGRGpN  26.00"), so description-only lines are held until the line with the amounts.
+    let pending: string[] = [];
 
     for (const row of tabRows(text)) {
+      // Anything in the date column (a new day's first transaction, or the table header on a new page) starts afresh.
+      if (row[0]) pending = [];
       const values = row.filter(Boolean);
       if (values.length >= 2) {
         const first = values.slice(0, -1).join('').toLowerCase();
@@ -106,9 +111,15 @@ const rbcBankStatement: PdfLayout = {
         const w = pyFloat(row[2]) ?? 0;
         const d = row.length > 3 ? (pyFloat(row[3]) ?? 0) : 0;
         if (w || d) {
-          out.push([accountNum!, isoDate(txDate), ...row.slice(1), ''].slice(0, 5));
+          out.push([accountNum!, isoDate(txDate), [...pending, row[1]].join(' '), ...row.slice(2), ''].slice(0, 5));
           withdrawals += w;
           deposits += d;
+          pending = [];
+        } else if (row.slice(2).some(Boolean)) {
+          // A line with a balance but no transaction amount ("Opening Balance") ends any description.
+          pending = [];
+        } else {
+          pending.push(row[1]);
         }
       }
     }
@@ -182,6 +193,7 @@ const rbcVisaStatement: PdfLayout = {
           continue;
         }
       }
+      let dated = false;
       if (start && end && row.length > 3) {
         for (const year of [end.year, start.year]) {
           const dt = strptime(`${row[1]} ${year}`, SHORT_US);
@@ -189,11 +201,15 @@ const rbcVisaStatement: PdfLayout = {
           if (cmp(start, dt) <= 0 && cmp(dt, end) <= 0) {
             txDate = dt;
             description = row[2];
+            dated = true;
             break;
           }
         }
       }
       if (txDate && description && row.length >= 4) {
+        // A description that wraps before its amount continues on the following lines; join them up to the amount.
+        // (Lines after the amount, such as the reference number, aren't part of it: the transaction ends there.)
+        if (!dated && row[2]) description += ` ${row[2]}`;
         const amount = pyFloat(row[3]) ?? 0;
         if (amount) {
           out.push([isoDate(txDate), description, row[3]]);
