@@ -5,14 +5,13 @@ import Container from '@cloudscape-design/components/container';
 import ContentLayout from '@cloudscape-design/components/content-layout';
 import Grid from '@cloudscape-design/components/grid';
 import Header from '@cloudscape-design/components/header';
-import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import PieChart, { type PieChartProps } from '@cloudscape-design/components/pie-chart';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 import { colorChartsStatusNeutral } from '@cloudscape-design/design-tokens';
-import { INCOME_NO_DESCRIPTION, UNCATEGORIZED } from '../../../shared/types';
+import { INCOME_NO_DESCRIPTION } from '../../../shared/types';
 import { api } from '../api/client';
-import { RouterLink } from '../components/common';
+import { HuquqPaymentEstimate } from '../components/HuquqPaymentEstimate';
 import { RangeEditor } from '../components/RangeEditor';
 import { useApp } from '../context/AppContext';
 import { useAsync } from '../hooks/useAsync';
@@ -194,8 +193,6 @@ export default function HuquqReportPage() {
   const exemptSlices = useMemo(() => slicesFor(byCategory, 'exempt'), [byCategory]);
   const nonExemptSlices = useMemo(() => slicesFor(byCategory, 'nonExempt'), [byCategory]);
   const sum = (d: Slice[]) => d.reduce((s, x) => s + x.value, 0);
-  const uncatHref = r ? `/expenses?scope=personal&category=${UNCATEGORIZED}&from=${r.range.startDate}&to=${r.range.endDate}` : '/expenses';
-  const unrevHref = r ? `/deposits?scope=personal&reviewed=unreviewed&from=${r.range.startDate}&to=${r.range.endDate}` : '/deposits';
 
   return (
     <ContentLayout
@@ -217,29 +214,7 @@ export default function HuquqReportPage() {
           />
         </Container>
 
-        <Container header={<Header variant="h2">Payment estimate</Header>}>
-          {p ? (
-            <KeyValuePairs
-              columns={4}
-              items={[
-                { label: 'Estimated payment', value: <Box variant="h2" tagOverride="span">{formatMoney(p.estimatedPayment)}</Box> },
-                { label: 'Range', value: `${formatMoney(p.minPayment)} – ${formatMoney(p.maxPayment)}` },
-                { label: 'Total income', value: formatMoney(p.totalIncome) },
-                { label: 'Total exemptions', value: formatMoney(p.totalExemptions) },
-                { label: 'Total expenses', value: formatMoney(p.totalExpenses) },
-                { label: 'Uncategorized expenses', value: p.uncategorizedExpenses ? <RouterLink href={uncatHref}>{formatMoney(p.uncategorizedExpenses)}</RouterLink> : formatMoney(0) },
-                { label: 'Unreviewed income', value: p.uncategorizedIncome ? <RouterLink href={unrevHref}>{formatMoney(p.uncategorizedIncome)}</RouterLink> : formatMoney(0) },
-              ]}
-            />
-          ) : (
-            <Box color="text-status-inactive">{report.loading ? 'Loading…' : report.error ?? 'No data for this period.'}</Box>
-          )}
-          {p && (p.uncategorizedExpenses > 0 || p.uncategorizedIncome > 0) && (
-            <Box variant="small" padding={{ top: 's' }}>
-              The range assumes uncategorized expenses could all be exempt (minimum) and unreviewed deposits could all be income (maximum). Categorize them to narrow it.
-            </Box>
-          )}
-        </Container>
+        <HuquqPaymentEstimate report={r} loading={report.loading} error={report.error} />
 
         {/* One column, two by two, or four across. Grid breakpoints track the content width. */}
         <Grid gridDefinition={[0, 1, 2, 3].map(() => ({ colspan: { default: 12, s: 6, l: 3 } }))}>

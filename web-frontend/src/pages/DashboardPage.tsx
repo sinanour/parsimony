@@ -12,6 +12,7 @@ import { UNCATEGORIZED } from '../../../shared/types';
 import { api } from '../api/client';
 import { RouterLink } from '../components/common';
 import { DueStatus } from '../components/DueStatus';
+import { HuquqPaymentEstimate } from '../components/HuquqPaymentEstimate';
 import { ResponsiveButton } from '../components/ResponsiveButton';
 import PaymentModal from '../components/PaymentModal';
 import PeriodTotalsChart from '../components/PeriodTotalsChart';
@@ -22,6 +23,7 @@ import { useAuth } from '../context/AuthContext';
 export default function DashboardPage() {
   const { canEdit } = useAuth();
   const dash = useAsync(() => api.dashboard(), []);
+  const huquq = useAsync(() => api.reports.huquq(), []);
   const [payFor, setPayFor] = useState<number | null>(null);
   const d = dash.data;
 
@@ -87,6 +89,8 @@ export default function DashboardPage() {
             },
           ]}
         />
+
+        <HuquqPaymentEstimate variant="dashboard" report={huquq.data} loading={huquq.loading} error={huquq.error} />
 
         <PeriodTotalsChart
           title="Spending"
