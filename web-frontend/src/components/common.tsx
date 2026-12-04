@@ -294,14 +294,19 @@ export function ConfirmModal({
   );
 }
 
+/**
+ * Table empty state (SPEC N7a): title, optional subtitle and optional action, stacked and centred.
+ * The strong variant renders an inline <strong>, so it is forced to block display; otherwise the
+ * action button would sit on the title's line.
+ */
 export function EmptyState({ title, subtitle, action }: { title: string; subtitle?: string; action?: ReactNode }) {
   return (
     <Box textAlign="center" color="inherit">
-      <Box variant="strong" textAlign="center" color="inherit">
+      <Box variant="strong" display="block" textAlign="center" color="inherit" padding={{ bottom: !subtitle && action ? 's' : 'n' }}>
         {title}
       </Box>
       {subtitle && (
-        <Box variant="p" padding={{ bottom: 's' }} color="inherit">
+        <Box variant="p" padding={{ bottom: action ? 's' : 'n' }} color="inherit">
           {subtitle}
         </Box>
       )}

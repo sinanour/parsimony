@@ -245,5 +245,6 @@ is a separate package because only operators need it.
 
 ### 7.4 UI and configuration
 * N7 — The UI uses Cloudscape components exclusively, with no custom CSS beyond what Cloudscape requires.
+* N7a — A table's empty state stacks its parts vertically and centres them: the title, then the optional explanation, then the optional action button (e.g. *Create payee*), each on its own line with space between them. The title never shares a line with, or touches, the button.
 * N8 — Currency and locale for formatting are configurable (`CURRENCY`, default `CAD`; `LOCALE`, default `en-CA`) and are delivered to the UI by the API.
 * N9 — `npm install && npm run dev` for development. `npm start` for single-process production. `npm test` passes on a clean checkout with no database present.
