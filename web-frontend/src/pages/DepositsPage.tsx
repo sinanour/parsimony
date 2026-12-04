@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import ButtonDropdown from '@cloudscape-design/components/button-dropdown';
@@ -10,27 +10,25 @@ import Header from '@cloudscape-design/components/header';
 import Input from '@cloudscape-design/components/input';
 import Modal from '@cloudscape-design/components/modal';
 import Pagination from '@cloudscape-design/components/pagination';
-import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 import { TEXT_LIMITS, type Deposit, type Scope } from '../../../shared/types';
 import { api } from '../api/client';
-import { AccountSelect, ConfirmModal, EmptyState, editableColumns } from '../components/common';
+import { AccountSelect, ConfirmModal, EmptyState, FilterMultiselect, editableColumns } from '../components/common';
 import { TransactionFilters } from '../components/TransactionFilters';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
-import { useUrlParams } from '../hooks/useUrlParams';
+import { useUrlParams, type UrlParamValue } from '../hooks/useUrlParams';
 import { errorMessage, formatMoney, parseNumber, pluralize, today } from '../utils/format';
 
 const PAGE_SIZE = 50;
 const DEFAULTS = { scope: 'all', accountIdx: '', reviewed: '', from: '', to: '', q: '', page: '1', sort: 'transactionDate', dir: 'desc' };
 
-const REVIEW_OPTIONS: SelectProps.Option[] = [
-  { value: '', label: 'Reviewed and unreviewed' },
-  { value: 'unreviewed', label: 'Unreviewed' },
+const REVIEW_OPTIONS = [
   { value: 'reviewed', label: 'Reviewed' },
+  { value: 'unreviewed', label: 'Unreviewed' },
 ];
 
 function AddDepositModal({ visible, onDismiss, onDone }: { visible: boolean; onDismiss: () => void; onDone: () => void }) {
@@ -139,8 +137,13 @@ function AddDepositModal({ visible, onDismiss, onDone }: { visible: boolean; onD
 export default function DepositsPage() {
   const { notify, notifyError } = useApp();
   const { canEdit } = useAuth();
-  const [p, setP] = useUrlParams(DEFAULTS);
+  const [p, setP, list] = useUrlParams(DEFAULTS);
   const scope = p.scope as Scope;
+  // null means every account / review status; the URL keeps the selection as repeated keys (see useUrlParams).
+  const accountIdx = useMemo(() => list('accountIdx')?.map(Number) ?? null, [list]);
+  const accountKey = JSON.stringify(accountIdx);
+  const reviewed = useMemo(() => list('reviewed') as ('reviewed' | 'unreviewed')[] | null, [list]);
+  const reviewedKey = JSON.stringify(reviewed);
   const page = Number(p.page) || 1;
   const [selected, setSelected] = useState<Deposit[]>([]);
   const [addOpen, setAddOpen] = useState(false);
@@ -150,8 +153,8 @@ export default function DepositsPage() {
     () =>
       api.deposits.list({
         scope,
-        accountIdx: p.accountIdx ? Number(p.accountIdx) : undefined,
-        reviewed: (p.reviewed || undefined) as 'reviewed' | 'unreviewed' | undefined,
+        accountIdx: accountIdx ?? undefined,
+        reviewed: reviewed ?? undefined,
         from: p.from || undefined,
         to: p.to || undefined,
         q: p.q || undefined,
@@ -160,12 +163,12 @@ export default function DepositsPage() {
         sort: p.sort,
         dir: p.dir as 'asc' | 'desc',
       }),
-    [scope, p.accountIdx, p.reviewed, p.from, p.to, p.q, page, p.sort, p.dir],
+    [scope, accountKey, reviewedKey, p.from, p.to, p.q, page, p.sort, p.dir],
   );
 
-  useEffect(() => setSelected([]), [scope, p.accountIdx, p.reviewed, p.from, p.to, p.q, page, p.sort, p.dir]);
+  useEffect(() => setSelected([]), [scope, accountKey, reviewedKey, p.from, p.to, p.q, page, p.sort, p.dir]);
 
-  const filter = (changes: Partial<Record<keyof typeof DEFAULTS, string | undefined>>) => setP({ ...changes, page: undefined });
+  const filter = (changes: Partial<Record<keyof typeof DEFAULTS, UrlParamValue>>) => setP({ ...changes, page: undefined });
   const total = result.data?.total ?? 0;
 
   const replaceItem = (d: Deposit) => result.setData((r) => (r ? { ...r, items: r.items.map((x) => (x.depositIdx === d.depositIdx ? d : x)) } : r));
@@ -275,21 +278,24 @@ export default function DepositsPage() {
         }
         filter={
           <TransactionFilters
-            values={{ scope, accountIdx: p.accountIdx ? Number(p.accountIdx) : null, from: p.from || undefined, to: p.to || undefined, q: p.q }}
+            values={{ scope, accountIdx, from: p.from || undefined, to: p.to || undefined, q: p.q }}
             onChange={(v) =>
               filter({
                 ...(v.scope !== undefined ? { scope: v.scope } : {}),
-                ...('accountIdx' in v ? { accountIdx: v.accountIdx ? String(v.accountIdx) : undefined } : {}),
+                ...('accountIdx' in v ? { accountIdx: v.accountIdx?.map(String) } : {}),
                 ...('from' in v ? { from: v.from, to: v.to } : {}),
                 ...(v.q !== undefined ? { q: v.q } : {}),
               })
             }
             countText={pluralize(total, 'match', 'matches')}
             extra={
-              <Select
-                selectedOption={REVIEW_OPTIONS.find((o) => o.value === p.reviewed) ?? REVIEW_OPTIONS[0]}
+              <FilterMultiselect
                 options={REVIEW_OPTIONS}
-                onChange={(e) => filter({ reviewed: e.detail.selectedOption.value })}
+                selected={reviewed}
+                onChange={(v) => filter({ reviewed: v ?? undefined })}
+                noun={['status', 'statuses']}
+                filtering={false}
+                ariaLabel="Filter by review status"
               />
             }
           />

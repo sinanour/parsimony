@@ -8,6 +8,7 @@ import Button from '@cloudscape-design/components/button';
 import DateRangePicker, { type DateRangePickerProps } from '@cloudscape-design/components/date-range-picker';
 import Link, { type LinkProps } from '@cloudscape-design/components/link';
 import Modal from '@cloudscape-design/components/modal';
+import Multiselect, { type MultiselectProps } from '@cloudscape-design/components/multiselect';
 import SegmentedControl from '@cloudscape-design/components/segmented-control';
 import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
@@ -97,6 +98,85 @@ export function AccountSelect({ value, onChange, allowAll, activeOnly, scope = '
       invalid={invalid}
       statusType={meta ? 'finished' : 'loading'}
       onChange={(e) => onChange(e.detail.selectedOption.value ? Number(e.detail.selectedOption.value) : null)}
+    />
+  );
+}
+
+export interface FilterMultiselectProps {
+  options: MultiselectProps.Options;
+  /** Selected option values, or null for all of them. */
+  selected: readonly string[] | null;
+  /** Called with the new selection, or null when every option is selected. */
+  onChange: (selected: string[] | null) => void;
+  /** Singular and plural noun for the options, e.g. ['category', 'categories']. */
+  noun: [string, string];
+  /** Show the text filter. Defaults to true; turn it off for very short lists. */
+  filtering?: boolean;
+  loading?: boolean;
+  empty?: ReactNode;
+  ariaLabel?: string;
+}
+
+/**
+ * Multi-select filter in the style of the dashboard charts' group filter: options are checkboxes with
+ * "Select all" and (optionally) text filtering, and the trigger summarizes the selection as
+ * "All N things" or "K of N things" instead of listing tokens.
+ */
+export function FilterMultiselect({ options, selected, onChange, noun: [one, many], filtering = true, loading, empty, ariaLabel }: FilterMultiselectProps) {
+  const flat = options.flatMap((o) => ('options' in o ? [...o.options] : [o]));
+  const chosen = selected === null ? flat : flat.filter((o) => selected.includes(o.value!));
+  // Keep the summary steady while reloading; only say "Loading" before there is anything to count.
+  const label = loading && flat.length === 0
+    ? `Loading ${many}`
+    : flat.length === 0
+      ? `No ${many}`
+      : chosen.length === flat.length
+        ? `All ${flat.length} ${many}`
+        : `${chosen.length} of ${flat.length} ${many}`;
+  return (
+    <Multiselect
+      options={options}
+      selectedOptions={chosen}
+      onChange={(e) => {
+        const values = e.detail.selectedOptions.map((o) => o.value!);
+        onChange(values.length === flat.length ? null : values);
+      }}
+      placeholder={label}
+      hideTokens
+      enableSelectAll
+      filteringType={filtering ? 'auto' : 'none'}
+      filteringPlaceholder={`Find a ${one}`}
+      statusType={loading ? 'loading' : 'finished'}
+      loadingText={`Loading ${many}`}
+      empty={empty ?? `No ${many}`}
+      expandToViewport
+      ariaLabel={ariaLabel ?? `Filter by ${one}`}
+      i18nStrings={{ selectAllText: 'Select all' }}
+    />
+  );
+}
+
+/** Account filter for transaction lists: every account in `scope`, grouped into active and inactive. */
+export function AccountMultiselect({ selected, onChange, scope = 'all' }: { selected: readonly number[] | null; onChange: (accountIdx: number[] | null) => void; scope?: Scope }) {
+  const { meta } = useApp();
+  const options: MultiselectProps.Options = useMemo(() => {
+    const accounts = (meta?.accounts ?? []).filter((a) => scope === 'all' || a.isCorporate === (scope === 'corporate'));
+    const toOpt = (a: (typeof accounts)[number]): MultiselectProps.Option => ({
+      value: String(a.accountIdx),
+      label: a.name,
+      tags: [a.isCorporate ? 'Corporate' : 'Personal', ...(a.isCreditCard ? ['Credit card'] : []), ...(a.isActive ? [] : ['Inactive'])],
+    });
+    const active = accounts.filter((a) => a.isActive).map(toOpt);
+    const inactive = accounts.filter((a) => !a.isActive).map(toOpt);
+    return inactive.length ? [{ label: 'Active', options: active }, { label: 'Inactive', options: inactive }] : active;
+  }, [meta, scope]);
+  return (
+    <FilterMultiselect
+      options={options}
+      selected={selected === null ? null : selected.map(String)}
+      onChange={(v) => onChange(v === null ? null : v.map(Number))}
+      noun={['account', 'accounts']}
+      loading={!meta}
     />
   );
 }

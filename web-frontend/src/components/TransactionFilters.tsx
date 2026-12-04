@@ -2,11 +2,12 @@ import { useEffect, useState, type ReactNode } from 'react';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import TextFilter from '@cloudscape-design/components/text-filter';
 import { TEXT_LIMITS, type Scope } from '../../../shared/types';
-import { AccountSelect, DateRangeFilter, ScopeControl } from './common';
+import { AccountMultiselect, DateRangeFilter, ScopeControl } from './common';
 
 export interface FilterValues {
   scope: Scope;
-  accountIdx: number | null;
+  /** Selected accounts, or null for all of them. */
+  accountIdx: number[] | null;
   from?: string;
   to?: string;
   q: string;
@@ -37,7 +38,7 @@ export function TransactionFilters({
         onDelayedChange={(e) => onChange({ q: e.detail.filteringText })}
       />
       <ScopeControl value={values.scope} onChange={(scope) => onChange({ scope, accountIdx: null })} />
-      <AccountSelect value={values.accountIdx} allowAll scope={values.scope} onChange={(accountIdx) => onChange({ accountIdx })} />
+      <AccountMultiselect selected={values.accountIdx} scope={values.scope} onChange={(accountIdx) => onChange({ accountIdx })} />
       {extra}
       <DateRangeFilter value={{ from: values.from, to: values.to }} onChange={(r) => onChange({ from: r.from, to: r.to })} />
     </SpaceBetween>

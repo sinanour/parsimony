@@ -154,7 +154,11 @@ async function download(url: string, fallbackName: string): Promise<void> {
 function qs(params: object): string {
   const sp = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {
-    if (v !== undefined && v !== null && v !== '') sp.set(k, String(v));
+    if (Array.isArray(v)) {
+      // An empty list is sent as a bare key, which the server reads as "match nothing".
+      if (v.length === 0) sp.append(k, '');
+      for (const x of v) sp.append(k, String(x));
+    } else if (v !== undefined && v !== null && v !== '') sp.set(k, String(v));
   }
   const s = sp.toString();
   return s ? `?${s}` : '';

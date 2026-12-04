@@ -12,18 +12,17 @@ import Input from '@cloudscape-design/components/input';
 import Modal from '@cloudscape-design/components/modal';
 import Pagination from '@cloudscape-design/components/pagination';
 import Popover from '@cloudscape-design/components/popover';
-import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 import { TEXT_LIMITS, UNCATEGORIZED, type Expense, type Scope } from '../../../shared/types';
 import { api } from '../api/client';
-import { AccountSelect, CategoryInput, ConfirmModal, EmptyState, editableColumns } from '../components/common';
+import { AccountSelect, CategoryInput, ConfirmModal, EmptyState, FilterMultiselect, editableColumns } from '../components/common';
 import { TransactionFilters } from '../components/TransactionFilters';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
-import { useUrlParams } from '../hooks/useUrlParams';
+import { useUrlParams, type UrlParamValue } from '../hooks/useUrlParams';
 import { EXEMPTION_HELP, errorMessage, formatExemption, formatMoney, parseNumber, pluralize, suggestFilter, today } from '../utils/format';
 
 const PAGE_SIZE = 50;
@@ -230,8 +229,13 @@ export default function ExpensesPage() {
   const { meta, notify, notifyError, reloadMeta } = useApp();
   const { canEdit } = useAuth();
   const navigate = useNavigate();
-  const [p, setP] = useUrlParams(DEFAULTS);
+  const [p, setP, list] = useUrlParams(DEFAULTS);
   const scope = p.scope as Scope;
+  // null means every account/category; the URL keeps the selection as repeated keys (see useUrlParams).
+  const accountIdx = useMemo(() => list('accountIdx')?.map(Number) ?? null, [list]);
+  const categories = useMemo(() => list('category'), [list]);
+  const accountKey = JSON.stringify(accountIdx);
+  const categoryKey = JSON.stringify(categories);
   const page = Number(p.page) || 1;
   const [selected, setSelected] = useState<Expense[]>([]);
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -242,8 +246,8 @@ export default function ExpensesPage() {
     () =>
       api.expenses.list({
         scope,
-        accountIdx: p.accountIdx ? Number(p.accountIdx) : undefined,
-        category: p.category || undefined,
+        accountIdx: accountIdx ?? undefined,
+        category: categories ?? undefined,
         from: p.from || undefined,
         to: p.to || undefined,
         q: p.q || undefined,
@@ -252,19 +256,19 @@ export default function ExpensesPage() {
         sort: p.sort,
         dir: p.dir as 'asc' | 'desc',
       }),
-    [scope, p.accountIdx, p.category, p.from, p.to, p.q, page, p.sort, p.dir],
+    [scope, accountKey, categoryKey, p.from, p.to, p.q, page, p.sort, p.dir],
   );
 
   // Clear the selection when the query changes (but not when an inline edit updates a row).
-  useEffect(() => setSelected([]), [scope, p.accountIdx, p.category, p.from, p.to, p.q, page, p.sort, p.dir]);
+  useEffect(() => setSelected([]), [scope, accountKey, categoryKey, p.from, p.to, p.q, page, p.sort, p.dir]);
 
-  const filter = (changes: Partial<Record<keyof typeof DEFAULTS, string | undefined>>) => setP({ ...changes, page: undefined });
+  const filter = (changes: Partial<Record<keyof typeof DEFAULTS, UrlParamValue>>) => setP({ ...changes, page: undefined });
 
-  const categoryOptions: SelectProps.Option[] = useMemo(() => {
+  const categoryOptions = useMemo(() => {
     const p2 = meta?.categories.personal ?? [];
     const c = meta?.categories.corporate ?? [];
-    const list = scope === 'personal' ? p2 : scope === 'corporate' ? c : [...new Set([...p2, ...c])].sort();
-    return [{ value: '', label: 'All categories' }, { value: UNCATEGORIZED, label: 'Uncategorized' }, ...list.map((x) => ({ value: x, label: x }))];
+    const names = scope === 'personal' ? p2 : scope === 'corporate' ? c : [...new Set([...p2, ...c])].sort();
+    return [{ value: UNCATEGORIZED, label: 'Uncategorized' }, ...names.map((x) => ({ value: x, label: x }))];
   }, [meta, scope]);
 
   const total = result.data?.total ?? 0;
@@ -352,22 +356,24 @@ export default function ExpensesPage() {
         }
         filter={
           <TransactionFilters
-            values={{ scope, accountIdx: p.accountIdx ? Number(p.accountIdx) : null, from: p.from || undefined, to: p.to || undefined, q: p.q }}
+            values={{ scope, accountIdx, from: p.from || undefined, to: p.to || undefined, q: p.q }}
             onChange={(v) =>
               filter({
-                ...(v.scope !== undefined ? { scope: v.scope } : {}),
-                ...('accountIdx' in v ? { accountIdx: v.accountIdx ? String(v.accountIdx) : undefined } : {}),
+                // Categories differ by scope, so a scope change resets the category selection too.
+                ...(v.scope !== undefined ? { scope: v.scope, category: undefined } : {}),
+                ...('accountIdx' in v ? { accountIdx: v.accountIdx?.map(String) } : {}),
                 ...('from' in v ? { from: v.from, to: v.to } : {}),
                 ...(v.q !== undefined ? { q: v.q } : {}),
               })
             }
             countText={pluralize(total, 'match', 'matches')}
             extra={
-              <Select
-                selectedOption={categoryOptions.find((o) => o.value === p.category) ?? categoryOptions[0]}
+              <FilterMultiselect
                 options={categoryOptions}
-                filteringType="auto"
-                onChange={(e) => filter({ category: e.detail.selectedOption.value })}
+                selected={categories}
+                onChange={(v) => filter({ category: v ?? undefined })}
+                noun={['category', 'categories']}
+                loading={!meta}
               />
             }
           />

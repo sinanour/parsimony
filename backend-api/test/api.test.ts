@@ -164,6 +164,28 @@ describe('expenses & deposits', () => {
     const range = await api('GET', `/api/expenses?from=${first}&to=${first}&pageSize=500`);
     assert.ok(range.data.items.length > 0 && range.data.items.every((e: any) => e.transactionDate === first));
   });
+  test('filters on several accounts, categories and review statuses at once', async () => {
+    const all = (await api('GET', '/api/expenses?pageSize=500')).data.items as any[];
+    const cats = [...new Set(all.map((e) => e.category).filter(Boolean))].slice(0, 2) as string[];
+    assert.equal(cats.length, 2);
+    const sp = new URLSearchParams([...cats.map((c) => ['category', c]), ['category', '__uncategorized__'], ['pageSize', '500']]);
+    const multi = await api('GET', `/api/expenses?${sp}`);
+    assert.ok(multi.data.items.some((e: any) => e.category === null));
+    assert.ok(multi.data.items.every((e: any) => e.category === null || cats.includes(e.category)));
+    assert.equal(multi.data.total, all.filter((e) => e.category === null || cats.includes(e.category)).length);
+
+    const accts = [...new Set(all.map((e) => e.accountIdx))].slice(0, 2) as number[];
+    const byAcct = await api('GET', `/api/expenses?accountIdx=${accts[0]}&accountIdx=${accts[1]}&pageSize=500`);
+    assert.equal(byAcct.data.total, all.filter((e) => accts.includes(e.accountIdx)).length);
+
+    // A bare key selects nothing; an absent key selects everything.
+    assert.equal((await api('GET', '/api/expenses?category=')).data.total, 0);
+    assert.equal((await api('GET', '/api/expenses?accountIdx=')).data.total, 0);
+    const deposits = (await api('GET', '/api/deposits')).data.total;
+    assert.equal((await api('GET', '/api/deposits?reviewed=reviewed&reviewed=unreviewed')).data.total, deposits);
+    assert.equal((await api('GET', '/api/deposits?reviewed=')).data.total, 0);
+    assert.equal((await api('GET', '/api/deposits?reviewed=bogus')).status, 400);
+  });
   test('computes exempt amount for fraction and dollar exemptions', async () => {
     const d = await api('GET', `/api/expenses/${t.ids!.dollarExemptExpense}`);
     assert.equal(d.data.exemption, 20);

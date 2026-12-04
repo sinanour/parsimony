@@ -148,11 +148,12 @@ export type DepositPatch = Partial<DepositInput>;
 
 export interface TransactionQuery {
   scope?: Scope;
-  accountIdx?: number;
-  /** Category name, or "__uncategorized__". Expenses only. */
-  category?: string;
-  /** Deposits only: "reviewed" | "unreviewed". */
-  reviewed?: 'reviewed' | 'unreviewed';
+  /** Repeated in the query string. Absent means every account; an empty list matches nothing. */
+  accountIdx?: number[];
+  /** Category names, including "__uncategorized__". Expenses only. Absent means every category; an empty list matches nothing. */
+  category?: string[];
+  /** Deposits only. Absent means both; an empty list matches nothing. */
+  reviewed?: ('reviewed' | 'unreviewed')[];
   from?: string;
   to?: string;
   q?: string;

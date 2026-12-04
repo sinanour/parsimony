@@ -55,11 +55,16 @@ export function scopeClause(scope: 'personal' | 'corporate' | 'all'): string {
   return '1 = 1';
 }
 
-export function queryObject(q: URLSearchParams): Record<string, string> {
-  const o: Record<string, string> = {};
+/**
+ * Flattens query parameters into an object for zod. Keys named in `lists` may repeat and always come
+ * back as an array of their non-empty values (absent when the key is); other keys keep their last value.
+ */
+export function queryObject(q: URLSearchParams, lists: readonly string[] = []): Record<string, string | string[]> {
+  const o: Record<string, string | string[]> = {};
   q.forEach((v, k) => {
-    if (v !== '') o[k] = v;
+    if (v !== '' && !lists.includes(k)) o[k] = v;
   });
+  for (const k of lists) if (q.has(k)) o[k] = q.getAll(k).filter((v) => v !== '');
   return o;
 }
 

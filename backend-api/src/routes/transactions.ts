@@ -21,9 +21,12 @@ import {
 
 // ---------- shared ----------
 
+const MAX_FILTER_VALUES = 1000;
+
 const baseQuery = pagingSchema.extend({
   scope: scopeSchema,
-  accountIdx: z.coerce.number().int().optional(),
+  /** Repeatable. Absent means every account; present but empty matches nothing. */
+  accountIdx: z.array(z.coerce.number().int()).max(MAX_FILTER_VALUES).optional(),
   from: isoDate.optional(),
   to: isoDate.optional(),
   q: searchText.optional(),
@@ -42,10 +45,21 @@ function inList(n: number): string {
   return Array.from({ length: n }, () => '?').join(', ');
 }
 
+/** Query parameters that may repeat, to filter on several values at once. */
+const LIST_PARAMS = ['accountIdx', 'category', 'reviewed'];
+
+/** Restricts `alias`.account_idx to the given accounts; an empty list matches nothing. */
+function accountClause(alias: string, accountIdx: number[] | undefined, where: string[], params: Param[]): void {
+  if (!accountIdx) return;
+  where.push(accountIdx.length ? `${alias}.account_idx IN (${inList(accountIdx.length)})` : '0');
+  params.push(...accountIdx);
+}
+
 // ---------- expenses ----------
 
 const expenseQuery = baseQuery.extend({
-  category: searchText.optional(),
+  /** Repeatable category names, including UNCATEGORIZED. Absent means every category; present but empty matches nothing. */
+  category: z.array(searchText).max(MAX_FILTER_VALUES).optional(),
   sort: z.enum(['transactionDate', 'amount', 'description', 'category', 'accountName']).default('transactionDate'),
 });
 
@@ -122,7 +136,8 @@ const EXPENSE_COLUMNS: Record<string, string> = {
 // ---------- deposits ----------
 
 const depositQuery = baseQuery.extend({
-  reviewed: z.enum(['reviewed', 'unreviewed']).optional(),
+  /** Repeatable. Absent means both; present but empty matches nothing. */
+  reviewed: z.array(z.enum(['reviewed', 'unreviewed'])).max(2).optional(),
   sort: z.enum(['transactionDate', 'amount', 'description', 'incomeAmount', 'accountName']).default('transactionDate'),
 });
 
@@ -201,12 +216,19 @@ function patchRow(db: Db, table: string, idCol: string, id: number, columns: Rec
 export const transactionRoutes: RouteModule = (r, { db }) => {
   r.get('/api/expenses', ({ query, user }) => {
     const v = (col: string) => visibleSql(col, user);
-    const q = expenseQuery.parse(queryObject(query));
+    const q = expenseQuery.parse(queryObject(query, LIST_PARAMS));
     const where = [scopeClause(q.scope)];
     const params: Param[] = [];
-    if (q.accountIdx) (where.push('e.account_idx = ?'), params.push(q.accountIdx));
-    if (q.category === UNCATEGORIZED) where.push("COALESCE(e.category, '') = ''");
-    else if (q.category) (where.push(`${v('e.category')} = ?`), params.push(q.category));
+    accountClause('e', q.accountIdx, where, params);
+    if (q.category) {
+      const named = q.category.filter((c) => c !== UNCATEGORIZED);
+      const any = [
+        ...(q.category.includes(UNCATEGORIZED) ? ["COALESCE(e.category, '') = ''"] : []),
+        ...(named.length ? [`${v('e.category')} IN (${inList(named.length)})`] : []),
+      ];
+      where.push(any.length ? `(${any.join(' OR ')})` : '0');
+      params.push(...named);
+    }
     if (q.from) (where.push('e.transaction_date >= ?'), params.push(q.from));
     if (q.to) (where.push('e.transaction_date <= ?'), params.push(q.to));
     // READ_ONLY users search, filter and sort the redacted text they see, so a digit search can't
@@ -270,11 +292,14 @@ export const transactionRoutes: RouteModule = (r, { db }) => {
 
   r.get('/api/deposits', ({ query, user }) => {
     const v = (col: string) => visibleSql(col, user);
-    const q = depositQuery.parse(queryObject(query));
+    const q = depositQuery.parse(queryObject(query, LIST_PARAMS));
     const where = [scopeClause(q.scope)];
     const params: Param[] = [];
-    if (q.accountIdx) (where.push('d.account_idx = ?'), params.push(q.accountIdx));
-    if (q.reviewed) where.push(`d.reviewed = ${q.reviewed === 'reviewed' ? 1 : 0}`);
+    accountClause('d', q.accountIdx, where, params);
+    if (q.reviewed) {
+      const flags = [...new Set(q.reviewed.map((r) => (r === 'reviewed' ? 1 : 0)))];
+      where.push(flags.length ? `d.reviewed IN (${flags.join(', ')})` : '0');
+    }
     if (q.from) (where.push('d.transaction_date >= ?'), params.push(q.from));
     if (q.to) (where.push('d.transaction_date <= ?'), params.push(q.to));
     if (q.q) {

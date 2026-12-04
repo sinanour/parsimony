@@ -104,11 +104,11 @@ is a separate package because only operators need it.
 * M4 — Edit and delete payments.
 
 ### 5.5 Transactions
-* T1 — Expenses list with server-side pagination. Filters: scope (personal/business/all), account, category (incl. *Uncategorized*), date range, description text. Sort by date/amount/description.
+* T1 — Expenses list with server-side pagination. Filters: scope (personal/business/all), accounts, categories (incl. *Uncategorized*), date range, description text. The account and category filters are multiselects with text filtering and *Select all*, in the style of the dashboard charts' filter (D3c): all options are selected by default and the trigger reads *All N …* or *K of N …*; deselecting everything shows no rows. Changing scope resets the category selection. Sort by date/amount/description.
 * T2 — Inline edit of category (suggestions from existing categories for the scope) and exemption; edit of comment.
 * T3 — Bulk edit: select rows → set category and/or exemption.
 * T4 — "Create rule from transaction": opens the rule editor pre-filled with a filter derived from the description.
-* T5 — Deposits list with the same filters. Edit income amount, reviewed flag, description and comment. Bulk actions: *Mark as income* (income = amount, reviewed) and *Mark as transfer* (income = 0, reviewed, comment "Transfer").
+* T5 — Deposits list with the same filters, plus a *Reviewed*/*Unreviewed* status multiselect in place of the category filter. Edit income amount, reviewed flag, description and comment. Bulk actions: *Mark as income* (income = amount, reviewed) and *Mark as transfer* (income = 0, reviewed, comment "Transfer").
 * T6 — Manual entry of an expense or deposit (cash, corrections), and delete.
 * T7 — Exemptions shown in human form (e.g. "100%", "90%", "$20.00") along with the exempt amount.
 

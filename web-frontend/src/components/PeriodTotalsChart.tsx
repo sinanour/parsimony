@@ -4,14 +4,14 @@ import Box from '@cloudscape-design/components/box';
 import Container from '@cloudscape-design/components/container';
 import DateRangePicker, { type DateRangePickerProps } from '@cloudscape-design/components/date-range-picker';
 import Header from '@cloudscape-design/components/header';
-import Multiselect, { type MultiselectProps } from '@cloudscape-design/components/multiselect';
+import { type MultiselectProps } from '@cloudscape-design/components/multiselect';
 import SegmentedControl from '@cloudscape-design/components/segmented-control';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { colorChartsStatusNeutral } from '@cloudscape-design/design-tokens';
 import { PERIOD_TOTALS_MAX_PERIODS, type PeriodGrouping, type PeriodTotalsQuery, type PeriodTotalsReport, type Scope } from '../../../shared/types';
 import { useAsync } from '../hooks/useAsync';
 import { formatMoney } from '../utils/format';
-import { ScopeControl } from './common';
+import { FilterMultiselect, ScopeControl } from './common';
 
 /**
  * Most legend entries. Up to this many selected groups each get a series; beyond it, the largest
@@ -126,9 +126,6 @@ export default function PeriodTotalsChart({ title, load, note, noun: [one, many]
 
   const options: MultiselectProps.Option[] = chart.ranked.map((r) => ({ value: r.group, label: r.group, tags: [formatMoney(r.total)] }));
   const selectedOptions = options.filter((o) => !excluded.has(o.value!));
-  const filterLabel =
-    options.length === 0 ? `No ${many}` : selectedOptions.length === options.length ? `All ${options.length} ${many}` : `${selectedOptions.length} of ${options.length} ${many}`;
-
   const r = report.data;
   const description = r ? `${r.startDate} to ${r.endDate}, ${note}` : note.charAt(0).toUpperCase() + note.slice(1);
   const periodTitle = PERIOD_NAMES[grouping];
@@ -165,25 +162,18 @@ export default function PeriodTotalsChart({ title, load, note, noun: [one, many]
             }}
           />
           <SegmentedControl selectedId={grouping} options={GROUPINGS} onChange={(e) => setGrouping(e.detail.selectedId as PeriodGrouping)} />
-          <Multiselect
+          <FilterMultiselect
             options={options}
-            selectedOptions={selectedOptions}
-            onChange={(e) => {
-              const on = new Set(e.detail.selectedOptions.map((o) => o.value));
+            selected={selectedOptions.map((o) => o.value!)}
+            onChange={(sel) => {
+              const on = new Set(sel ?? options.map((o) => o.value!));
               // Keep exclusions for groups outside this report, so they stay off when they reappear.
               setExcluded(new Set([...excluded].filter((c) => !chart.byGroup.has(c)).concat(options.map((o) => o.value!).filter((c) => !on.has(c)))));
             }}
-            placeholder={filterLabel}
-            hideTokens
-            enableSelectAll
-            filteringType="auto"
-            filteringPlaceholder={`Find a ${one}`}
-            statusType={report.loading ? 'loading' : 'finished'}
-            loadingText={`Loading ${many}`}
+            noun={[one, many]}
+            loading={report.loading}
             empty={emptyText}
-            expandToViewport
             ariaLabel={`${title} ${many}`}
-            i18nStrings={{ selectAllText: 'Select all' }}
           />
         </SpaceBetween>
         <BarChart
