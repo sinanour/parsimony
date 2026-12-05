@@ -8,6 +8,8 @@ export interface StatementParseResult {
   formatName: string | null;
   records: ParsedRecord[];
   warnings: string[];
+  /** Bank statements: account numbers, as written in the statement, that no account has. */
+  unknownAccountNumbers: string[];
 }
 
 export interface StatementParseOptions {
@@ -26,6 +28,7 @@ export async function parseStatementFile(db: Db, fileName: string, content: Buff
     return {
       formatName: null,
       records: [],
+      unknownAccountNumbers: [],
       warnings: [`No statement format matches "${fileName}". Add one under Statement formats, or rename the file so its name contains a format's pattern.`],
     };
   }
@@ -36,12 +39,12 @@ export async function parseStatementFile(db: Db, fileName: string, content: Buff
   let settings = format.settings;
   if (format.fileType === 'pdf') {
     const layout = PDF_LAYOUTS[format.pdfLayout!];
-    if (!layout) return { formatName: format.name, records: [], warnings: [`${format.name}: unknown PDF layout "${format.pdfLayout}".`] };
+    if (!layout) return { formatName: format.name, records: [], unknownAccountNumbers: [], warnings: [`${format.name}: unknown PDF layout "${format.pdfLayout}".`] };
     let extracted;
     try {
       extracted = await layout.extract(new Uint8Array(content), fileName);
     } catch (e) {
-      return { formatName: format.name, records: [], warnings: [`${fileName} could not be read as a PDF: ${e instanceof Error ? e.message : e}`] };
+      return { formatName: format.name, records: [], unknownAccountNumbers: [], warnings: [`${fileName} could not be read as a PDF: ${e instanceof Error ? e.message : e}`] };
     }
     rows = extracted.rows;
     warnings.push(...extracted.warnings);
@@ -55,7 +58,8 @@ export async function parseStatementFile(db: Db, fileName: string, content: Buff
   const byNumber = new Map<string, number | undefined>();
   const accountForNumber = (n: string) => {
     if (!byNumber.has(n)) {
-      byNumber.set(n, db.get<{ account_idx: number }>('SELECT account_idx FROM account_num WHERE account_no = ? LIMIT 1', [n])?.account_idx);
+      // Spaces are ignored on both sides, so a number copied from a statement ("04960 102-197-1") matches as is.
+      byNumber.set(n, db.get<{ account_idx: number }>("SELECT account_idx FROM account_num WHERE REPLACE(account_no, ' ', '') = ? LIMIT 1", [n])?.account_idx);
     }
     return byNumber.get(n);
   };
@@ -70,5 +74,5 @@ export async function parseStatementFile(db: Db, fileName: string, content: Buff
   if (result.records.length === 0 && warnings.length === 0) {
     warnings.push(`No transactions were found in ${fileName}. Check that the file matches the "${format.name}" statement format.`);
   }
-  return { formatName: format.name, records: result.records, warnings };
+  return { formatName: format.name, records: result.records, warnings, unknownAccountNumbers: result.unknownAccountNumbers };
 }

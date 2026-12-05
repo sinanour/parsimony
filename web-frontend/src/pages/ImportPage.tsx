@@ -4,6 +4,7 @@ import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import Checkbox from '@cloudscape-design/components/checkbox';
 import Container from '@cloudscape-design/components/container';
+import CopyToClipboard from '@cloudscape-design/components/copy-to-clipboard';
 import ContentLayout from '@cloudscape-design/components/content-layout';
 import ExpandableSection from '@cloudscape-design/components/expandable-section';
 import FileUpload from '@cloudscape-design/components/file-upload';
@@ -28,6 +29,34 @@ interface ParsedFile extends ImportParseResponse {
 }
 
 const recordKey = (fileId: string, r: ImportRecord) => `${fileId}:${r.key}`;
+
+/** A parse warning, with each of the given account numbers shown with a button that copies it. */
+function WarningText({ text, copyable }: { text: string; copyable: string[] }) {
+  // Longest first, so a number that contains another is matched whole.
+  const numbers = [...new Set(copyable)].filter(Boolean).sort((a, b) => b.length - a.length);
+  if (numbers.length === 0) return <>{text}</>;
+  const escape = (n: string) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const parts = text.split(new RegExp(`(${numbers.map(escape).join('|')})`));
+  return (
+    <>
+      {parts.map((part, i) =>
+        i % 2 === 1 ? (
+          <CopyToClipboard
+            key={i}
+            variant="inline"
+            textToCopy={part}
+            textToDisplay={<Box variant="code">{part}</Box>}
+            copyButtonAriaLabel={`Copy account number ${part}`}
+            copySuccessText={`Copied account number ${part}`}
+            copyErrorText="Couldn't copy the account number"
+          />
+        ) : (
+          part
+        ),
+      )}
+    </>
+  );
+}
 
 export default function ImportPage() {
   const { canEdit } = useAuth();
@@ -54,7 +83,7 @@ function ImportStatements() {
         const r = await api.imports.parse(f, accountIdx ?? undefined);
         out.push({ ...r, id: `${i}` });
       } catch (e) {
-        out.push({ id: `${i}`, fileName: f.name, formatName: null, records: [], warnings: [], error: errorMessage(e) });
+        out.push({ id: `${i}`, fileName: f.name, formatName: null, records: [], warnings: [], unknownAccountNumbers: [], error: errorMessage(e) });
       }
     }
     setParsed(out);
@@ -214,7 +243,9 @@ function ImportStatements() {
                         <Alert type="warning" header="Check these before importing">
                           <SpaceBetween size="xxs">
                             {p.warnings.map((w, i) => (
-                              <Box key={i}>{w}</Box>
+                              <Box key={i}>
+                                <WarningText text={w} copyable={p.unknownAccountNumbers} />
+                              </Box>
                             ))}
                           </SpaceBetween>
                         </Alert>

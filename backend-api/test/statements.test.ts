@@ -111,7 +111,8 @@ describe('row parsers', () => {
         '00022-7654321,2026-01-08,E-TRANSFER,,,50\n' +
         '99999-0001111,2026-01-08,SOMEONE ELSE,,10,\n',
     );
-    const { records, warnings } = parseRows(rows, 'bank', bank, ctx());
+    const { records, warnings, unknownAccountNumbers } = parseRows(rows, 'bank', bank, ctx());
+    assert.deepEqual(unknownAccountNumbers, ['99999-0001111']);
     assert.deepEqual(
       records.map((r) => [r.type, r.description, r.amount, r.accountIdx, r.incomeAmount]),
       [
@@ -122,7 +123,8 @@ describe('row parsers', () => {
       ],
     );
     assert.equal(warnings.length, 1);
-    assert.match(warnings[0], /…1111 were skipped/);
+    // The number is shown as the statement has it, so it can be copied into an account.
+    assert.match(warnings[0], /account number 99999-0001111 were skipped/);
     assert.ok(!warnings[0].includes('Account'), 'the header row is not reported as an account number');
   });
   test('bank: header detection and a signed amount column', () => {
@@ -220,6 +222,70 @@ describe('statement formats', () => {
         ['deposit', '2026-01-10', 'Interest', 1.23, ids.chequing],
         ['expense', '2026-01-10', 'Service Fee', 25, ids.chequing],
         ['expense', '2026-01-10', 'E-transfer Sent Bob Smith Abc123', 100, ids.chequing],
+      ],
+    );
+  });
+
+  test('RBC business bank statement PDFs (period without "From", in the top-right corner)', async () => {
+    const row = (y: number, cells: string[], even = false): PdfText[] =>
+      cells.flatMap((t, i) => (t ? [[(even ? [19, 63, 330, 429, 527] : [45, 89, 355, 455, 545])[i], y, H, t] as PdfText] : []));
+    const pdf = buildPdf([
+      [
+        // Text from the mailing label shares the period's row.
+        [72, 665, 5, 'RBBDA30000_3601052 E D 04960'],
+        [186, 665, H, '00028'],
+        [386, 668, H, 'December 31, 2024 to January 31, 2025'],
+        [384, 640, H, 'Account number:'],
+        [534, 640, H, '04960 102-197-1'],
+        [45, 430, H, 'Total deposits & credits (2)'],
+        [317, 430, H, '+ 15,345.00'],
+        [45, 412, H, 'Total cheques & debits (3)'],
+        [317, 412, H, '- 7,426.40'],
+        ...row(320, ['Date', 'Description', 'Cheques & Debits ($)', 'Deposits & Credits ($)', 'Balance ($)']),
+        ...row(305, ['', 'Opening balance', '', '', '214,113.75']),
+        // Withdrawals are right-aligned to x=388, so a short one starts past x=370.
+        ...row(290, ['02 Jan', 'Bill Payment PAY-FILE FEES']),
+        [371, 290, H, '2.00'],
+        ...row(275, ['', 'COMMERCIAL TAXES TXINS 7485300', '7,400.00', '', '206,711.75']),
+        ...row(260, ['03 Jan', 'Misc Payment ELAVON MRCH SVC 8041726350', '', '345.00', '207,056.75']),
+        ...row(245, ['', 'Contactless Interac purchase - 3454 B003']),
+        ...row(235, ['', 'SQ *CAFE BLINK', '24.40', '', '207,032.35']),
+        [550, 60, H, '1 of 2'],
+      ],
+      [
+        ...row(700, ['Date', 'Description', 'Cheques & Debits ($)', 'Deposits & Credits ($)', 'Balance ($)'], true),
+        ...row(685, ['31 Jan', 'Prov/Local Gvt Payment PROVINCE OF BC', '', '15,000.00', '222,032.35'], true),
+        ...row(670, ['', 'Closing balance', '', '', '222,032.35'], true),
+        // Cheque images follow the transactions.
+        [58, 500, H, 'Serial #: 50'],
+        [230, 500, H, 'Amount: $5,784.88'],
+      ],
+    ]);
+    const fileName = 'RBC Banking (Corporate Chequing) - 2025-01.pdf';
+    // No account has the statement's number yet: its rows are skipped, and the number is reported in full.
+    const unknown = await parseStatementFile(db, fileName, pdf);
+    assert.equal(unknown.records.length, 0);
+    assert.deepEqual(unknown.unknownAccountNumbers, ['04960 102-197-1']);
+    assert.match(unknown.warnings.join('\n'), /account number 04960 102-197-1 were skipped/);
+    // Once the number is pasted into an account as shown (with its space), the rows match it.
+    db.run("INSERT INTO account_num (account_idx, account_no) VALUES (?, '04960 102-197-1')", [ids.chequing]);
+    const matched = await parseStatementFile(db, fileName, pdf);
+    db.run("DELETE FROM account_num WHERE account_no = '04960 102-197-1'");
+    assert.equal(matched.records.length, 5);
+    assert.ok(matched.records.every((x) => x.accountIdx === ids.chequing));
+    assert.deepEqual(matched.unknownAccountNumbers, []);
+
+    const r = await parseStatementFile(db, fileName, pdf, { accountIdx: ids.chequing });
+    assert.equal(r.formatName, 'RBC bank account (PDF)');
+    assert.deepEqual(r.warnings, []);
+    assert.deepEqual(
+      r.records.map((x) => [x.type, x.transactionDate, x.description, x.amount]),
+      [
+        ['expense', '2025-01-02', 'Bill Payment Pay-file Fees', 2],
+        ['expense', '2025-01-02', 'Commercial Taxes Txins 7485300', 7400],
+        ['deposit', '2025-01-03', 'Misc Payment Elavon Mrch Svc 8041726350', 345],
+        ['expense', '2025-01-03', 'Contactless Interac Purchase - 3454 B003 Sq *cafe Blink', 24.4],
+        ['deposit', '2025-01-31', 'Prov/local Gvt Payment Province Of Bc', 15000],
       ],
     );
   });

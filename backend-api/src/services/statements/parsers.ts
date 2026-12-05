@@ -26,6 +26,8 @@ export interface RowParseContext {
 export interface RowParseResult {
   records: ParsedRecord[];
   warnings: string[];
+  /** Bank statements: account numbers, as written in the statement, that no account has (their rows were skipped). */
+  unknownAccountNumbers: string[];
 }
 
 /** `cast_currency_to_float`: drop thousands separators, spaces and dollar signs. */
@@ -85,7 +87,7 @@ export function parseRows(rows: string[][], parser: StatementParserKind, setting
   const records: ParsedRecord[] = [];
 
   if (rows.length < settings.headerRows + (settings.columnCount === null ? 1 : 0)) {
-    return { records, warnings: [`${ctx.fileName} is empty or has fewer rows than the format's header.`] };
+    return { records, warnings: [`${ctx.fileName} is empty or has fewer rows than the format's header.`], unknownAccountNumbers: [] };
   }
   // Formats saved before the validator rejected them (e.g. a repeated directive) are skipped, never run.
   const dateFormats = settings.dateFormats.filter((f) => {
@@ -97,7 +99,7 @@ export function parseRows(rows: string[][], parser: StatementParserKind, setting
       return false;
     }
   });
-  if (dateFormats.length === 0) return { records, warnings };
+  if (dateFormats.length === 0) return { records, warnings, unknownAccountNumbers: [] };
   let body = rows.slice(settings.headerRows);
   let columns = settings.columns;
   let columnCount = settings.columnCount;
@@ -106,7 +108,7 @@ export function parseRows(rows: string[][], parser: StatementParserKind, setting
     body = body.slice(1);
     const found = columnsFromHeader(header, settings);
     if (found.missing.length) {
-      return { records, warnings: [`${ctx.fileName}: the header row has no ${found.missing.join(', ')} column.`] };
+      return { records, warnings: [`${ctx.fileName}: the header row has no ${found.missing.join(', ')} column.`], unknownAccountNumbers: [] };
     }
     columns = found.columns;
     columnCount = header.length;
@@ -118,7 +120,7 @@ export function parseRows(rows: string[][], parser: StatementParserKind, setting
   if (parser === 'card') {
     const accountIdx = ctx.accountIdx ?? ctx.defaultAccountIdx;
     if (accountIdx === undefined) {
-      return { records, warnings: [`No account for ${ctx.fileName}: choose the account when importing, or set a statement file pattern on the account.`] };
+      return { records, warnings: [`No account for ${ctx.fileName}: choose the account when importing, or set a statement file pattern on the account.`], unknownAccountNumbers: [] };
     }
     for (const row of body) {
       if (records.length > limit) break;
@@ -135,7 +137,7 @@ export function parseRows(rows: string[][], parser: StatementParserKind, setting
       if (amount < 0 && description.toLowerCase().includes('payment')) continue;
       records.push({ type: 'expense', transactionDate: date, description, amount, accountIdx, incomeAmount: null });
     }
-    return { records, warnings };
+    return { records, warnings, unknownAccountNumbers: [] };
   }
 
   const unknownNumbers = new Set<string>();
@@ -170,12 +172,15 @@ export function parseRows(rows: string[][], parser: StatementParserKind, setting
       records.push({ type: 'expense', transactionDate: date, description, amount: -amount, accountIdx, incomeAmount: null });
     }
   }
-  if (unknownNumbers.size) {
-    const masked = [...unknownNumbers].map((n) => (n.length > 4 ? `…${n.slice(-4)}` : n));
+  // The numbers are shown in full: only editors can import, and they need the exact text to add to an account.
+  // (Responses to read-only users are redacted by the router.)
+  const unknownAccountNumbers = [...unknownNumbers];
+  if (unknownAccountNumbers.length) {
+    const many = unknownAccountNumbers.length > 1;
     warnings.push(
-      `${ctx.fileName}: rows for account number${masked.length > 1 ? 's' : ''} ${masked.join(', ')} were skipped because no account has ` +
-        `${masked.length > 1 ? 'those numbers' : 'that number'}. Add the number to an account, or choose the account when importing.`,
+      `${ctx.fileName}: rows for account number${many ? 's' : ''} ${unknownAccountNumbers.join(', ')} were skipped because no account has ` +
+        `${many ? 'those numbers' : 'that number'}. Add the number to an account, or choose the account when importing.`,
     );
   }
-  return { records, warnings };
+  return { records, warnings, unknownAccountNumbers };
 }

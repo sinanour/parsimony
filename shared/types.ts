@@ -268,6 +268,8 @@ export interface ImportParseResponse {
   formatName: string | null;
   records: ImportRecord[];
   warnings: string[];
+  /** Account numbers, exactly as written in the statement, whose rows were skipped because no account has them. */
+  unknownAccountNumbers: string[];
 }
 
 export type StatementFileType = 'csv' | 'pdf';

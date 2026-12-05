@@ -73,7 +73,7 @@ export async function parseStatement(
     ...(truncated > 0 ? [`${truncated} description(s) were longer than ${maxDescription} characters and were shortened.`] : []),
     ...overlapWarnings(db, records),
   ];
-  return { fileName: base, formatName: parsed.formatName, records, warnings };
+  return { fileName: base, formatName: parsed.formatName, records, warnings, unknownAccountNumbers: parsed.unknownAccountNumbers };
 }
 
 /**

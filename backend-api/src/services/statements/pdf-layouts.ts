@@ -41,7 +41,12 @@ function totalsWarnings(fileName: string, rowCount: number, withdrawals: [number
   return out;
 }
 
-const RBC_BANK_STOPS: TabStops = { oddPages: [80, 300, 370, 500], evenPages: [60, 280, 370, 480], rowSnap: 8 };
+// Amounts are right-aligned, so the withdrawals/deposits stop must clear the left edge of the shortest withdrawal
+// ("2.00"). On odd pages, business statements end that column at x=388 (personal ones at 374), putting short
+// withdrawals as far right as x=371; deposits start at x=425 or later.
+const RBC_BANK_STOPS: TabStops = { oddPages: [80, 300, 400, 500], evenPages: [60, 280, 370, 480], rowSnap: 8 };
+/** "December 31 2024 to January 31 2025" (commas already removed), with or without a leading "From". */
+const RBC_BANK_PERIOD = /([A-Z][a-z]+ \d{1,2} \d{4}) to ([A-Z][a-z]+ \d{1,2} \d{4})/;
 
 /** RBC chequing/savings statements: account number, "From … to …" period, then date / description / withdrawals / deposits / balance. */
 const rbcBankStatement: PdfLayout = {
@@ -85,14 +90,14 @@ const rbcBankStatement: PdfLayout = {
         }
       }
       if (start === null || end === null) {
-        // The tab stops sometimes split the period mid-word, so try the cells joined both ways.
+        // Personal statements say "From December 15 2025 to January 14 2026"; business ones drop the "From" and
+        // print the period in the top-right corner, where other header text can share its row. The tab stops
+        // sometimes split the period mid-word, so try the cells joined both ways.
         for (const sep of ['', ' ']) {
-          const s = values.join(sep);
-          if (s.startsWith('From ') && s.includes(' to ')) {
-            const rest = s.slice(5);
-            const at = rest.indexOf(' to ');
-            start = strptime(rest.slice(0, at), LONG_US);
-            end = strptime(rest.slice(at + 4), LONG_US);
+          const period = RBC_BANK_PERIOD.exec(values.join(sep));
+          if (period) {
+            start = strptime(period[1], LONG_US);
+            end = strptime(period[2], LONG_US);
             if (start && end) break;
           }
         }
