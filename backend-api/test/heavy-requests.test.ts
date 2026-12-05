@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { ADMIN, startApp, type TestApp } from './helpers';
 import { loadConfig } from '../src/config';
 import { compileDateFormat, MAX_DATE_LENGTH, strptime } from '../src/services/statements/python-compat';
-import { PDF_LAYOUTS } from '../src/services/statements/pdf-layouts';
+import { PDF_ROW_SETTINGS } from '../src/services/statements/pdf-engine';
 import { flagDuplicates } from '../src/services/importer';
 import type { ImportRecord, StatementFormatInput } from '../../shared/types';
 
@@ -41,7 +41,7 @@ describe('date-format compiler', () => {
   });
 
   test('every built-in format still compiles and parses', () => {
-    for (const layout of Object.values(PDF_LAYOUTS)) for (const f of layout.settings.dateFormats) assert.ok(compileDateFormat(f));
+    for (const settings of Object.values(PDF_ROW_SETTINGS)) for (const f of settings.dateFormats) assert.ok(compileDateFormat(f));
     assert.deepEqual(strptime('20260105', '%Y%m%d'), { year: 2026, month: 1, day: 5 });
     assert.deepEqual(strptime('05-JAN-2026', '%d-%b-%Y'), { year: 2026, month: 1, day: 5 });
     assert.deepEqual(strptime('Wednesday, September 30, 2026 11:59:59 PM', '%A, %B %d, %Y %I:%M:%S %p'), null, '41 chars');

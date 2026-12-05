@@ -53,7 +53,7 @@ Why these choices:
 | `services/backup.ts` | `VACUUM INTO` snapshots with pruning. |
 | `services/demo-data.ts` | The fictional dataset used by tests and `npm run demo-data`. |
 | `cli/users.ts` | `list`, `create`, `reset-password` and `set-role` from a shell. |
-| `services/statements/` | Statement parsing (§2.6): `formats.ts` (the `statement_format` table, validation, matching), `parsers.ts` (card and bank row parsers), `csv.ts`, `pdf-text.ts` + `pdf-layouts.ts` (PDF layouts), `python-compat.ts`. |
+| `services/statements/` | Statement parsing (§2.6): `formats.ts` (the `statement_format` table, validation, matching), `parsers.ts` (card and bank row parsers), `csv.ts`, `pdf-text.ts` (positioned text lines and the cell grid), `pdf-engine.ts` (the generic PDF engine), `pdf-layouts.ts` (the `pdf_layout` table and its validation), `pdf-analyzer.ts` (infers a layout from sample PDFs), `python-compat.ts`. |
 
 ### 2.2 Startup
 
@@ -268,12 +268,47 @@ file name (case-insensitive) is used; the longest pattern wins. Formats are data
     are deposits, negative are expenses; with separate columns, debits are withdrawals and credits
     deposits. "Payroll Deposit" and "Interest Paid" deposits count as income. "Cheque" descriptions get
     the cheque number. Unknown account numbers produce a warning (last 4 digits only).
-* **PDF** formats name a built-in layout (`pdf-layouts.ts`): code that finds the statement period,
-  account number and totals, emits rows, and reconciles them against the statement's totals (a mismatch
-  is a warning). Its rows are then read by a fixed card or bank parser. `pdf-text.ts` rebuilds the text
-  grid the layouts expect: pdfjs text runs are grouped into lines with pdfminer's rules (line overlap
-  0.5, char margin 2.0, word margin 0.1), placed into columns by per-layout tab stops (odd/even pages),
-  and into rows by snapping the line bottom to a band. Text that isn't upright is ignored.
+* **PDF** formats name a PDF layout by its key (`pdf_layout`, migration 008, managed on the PDF layouts
+  page). A layout is metadata only (`PdfLayoutSpec` in `shared/types.ts`, stored as JSON); `pdf-engine.ts`
+  reads any statement with it and holds nothing bank-specific. `pdf-text.ts` first rebuilds the text grid:
+  pdfjs text runs are grouped into lines with pdfminer's rules (line overlap 0.5, char margin 2.0, word
+  margin 0.1), placed into cells by the layout's tab stops (odd/even pages) and into rows by snapping the
+  line bottom to a band of `rowSnap` points; text that isn't upright is ignored. The strip characters are
+  removed, then each row in turn may:
+  1. split leading dates back out of the description (`splitMergedDates`; the pattern is built from the
+     transaction date format, one date per cell before the description);
+  2. clear held description lines (`dayGroups`: anything in the date column);
+  3. set statement fields: the last non-empty cell is the value, the label is the cell before it or all
+     cells before it joined; `set` rules take the first readable match, `add` rules add to a set value;
+  4. carry the statement period (`<prefix> <start> <separator> <end>`), tried with the cells joined by a
+     space and then by nothing; the row is then skipped;
+  5. date a transaction: without a year in the format, the period's end year, then its start year,
+     whichever lands inside the period; nothing is dated before the period (and, for bank layouts with an
+     account-number rule, the account number) is found;
+  6. complete a transaction when a non-zero amount is seen (`everyRow`: the dated line's description plus
+     continuation lines; `dayGroups`: held lines plus the amount line's description). With
+     `descriptionAfterAmount` (`everyRow` only) the transaction stays open after its amount and takes the
+     description lines below it; it is emitted at the next date, at a line with something in the date column
+     or a number in another cell (a total), at a page break, or at the end. Layouts saved before the setting
+     existed don't have it, which means off.
+
+  Completed transactions become rows for the fixed bank (`account, date, description, debit, credit`) or
+  card (`date, description, signed amount`) row settings, and are reconciled against any totals read.
+  Patterns are only ever built from escaped literals and the bounded date directives (literal words
+  tolerate optional spaces between characters, for words the grid splits), and matched text is capped at
+  2,000 characters, so no layout can make matching run away. The two RBC layouts are seeded as such
+  metadata under their old keys; the earlier code's tests run unchanged against them.
+
+  `pdf-analyzer.ts` infers a layout from samples: the transaction date format is the one most lines start
+  with; date columns are clusters of where dates start; transaction rows are rows with an amount after the
+  first row that starts with a date; amount columns are amounts whose horizontal extents overlap (so left-
+  and right-aligned columns both work), dropping a later "column" whose values sit next to their own label
+  (a summary panel sharing the rows). Header words assign debit, credit and balance roles (else position,
+  and co-occurrence for a running balance). Stops are placed where every start in a column lies left of
+  them and every start in the next lies right; after a right-aligned column, just past its right edge. A
+  parity with too few transactions gets the other's stops shifted by the difference in where dates start.
+  Descriptions continue below the amount when most description-only lines between a transaction's amount and the next date have words (reference numbers don't count). The description column's start is measured on every line of the transaction region, since statements that print each date and description as one run only show it on the lines below. The row band is chosen by running the engine with a few heights; totals are proposed only when their
+  value equals the sum of the transactions found, and are kept only if they reconcile in every sample.
 
 **Accounts.** The account the user chose applies to every row. Otherwise card statements use the
 account whose `statement_file_pattern` occurs in the file name (longest wins), and bank statements route

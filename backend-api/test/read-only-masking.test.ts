@@ -101,7 +101,7 @@ after(() => t.close());
 /** Every GET route the router knows, with its path parameters filled in from the seeded data. */
 function readUrls(): string[] {
   const one = (sql: string) => t.app.db.scalar<number>(sql);
-  const params: Record<string, () => number> = {
+  const params: Record<string, () => number | string> = {
     '/api/accounts/:id': () => t.ids!.personalVisa,
     '/api/payees/:id': () => t.ids!.hydro,
     '/api/payments/:id': () => paymentId,
@@ -110,6 +110,7 @@ function readUrls(): string[] {
     '/api/deposits/:id': () => depositId,
     '/api/rules/:id': () => one('SELECT MIN(expense_categorization_rule_idx) FROM expense_categorization_rule'),
     '/api/statement-formats/:id': () => one('SELECT MIN(statement_format_idx) FROM statement_format'),
+    '/api/pdf-layouts/:id': () => 'rbc-bank-statement',
   };
   const urls: string[] = [];
   for (const r of t.app.router.list()) {

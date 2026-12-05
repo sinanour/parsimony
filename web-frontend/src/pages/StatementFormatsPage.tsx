@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import Alert from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
@@ -20,7 +21,7 @@ import Textarea from '@cloudscape-design/components/textarea';
 import TextFilter from '@cloudscape-design/components/text-filter';
 import Tiles from '@cloudscape-design/components/tiles';
 import Toggle from '@cloudscape-design/components/toggle';
-import type { PdfLayoutId, PdfLayoutInfo, StatementColumns, StatementFormat, StatementFormatInput, StatementParserKind } from '../../../shared/types';
+import type { PdfLayout, PdfLayoutId, StatementColumns, StatementFormat, StatementFormatInput, StatementParserKind } from '../../../shared/types';
 import { ApiError, api } from '../api/client';
 import { ConfirmModal, EmptyState, RouterLink } from '../components/common';
 import { useApp } from '../context/AppContext';
@@ -238,16 +239,24 @@ function FormatModal({
   initial,
   editingId,
   layouts,
+  layoutsLoading,
   visible,
   onDismiss,
   onSaved,
+  restored,
+  onCreateLayout,
 }: {
   initial: StatementFormat | null;
   editingId: number | null;
-  layouts: PdfLayoutInfo[];
+  layouts: PdfLayout[];
+  layoutsLoading: boolean;
   visible: boolean;
   onDismiss: () => void;
   onSaved: () => void;
+  /** A draft to carry on with (coming back from creating a PDF layout) instead of `initial`'s. */
+  restored?: Draft;
+  /** Leave for the PDF layout editor; the page keeps the draft and reopens the dialog on return. */
+  onCreateLayout: (draft: Draft) => void;
 }) {
   const { notify } = useApp();
   const [d, setD] = useState<Draft>(toDraft());
@@ -255,14 +264,13 @@ function FormatModal({
   const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string>();
   const [saving, setSaving] = useState(false);
-
   useEffect(() => {
     if (!visible) return;
-    setD(toDraft(initial));
+    setD(restored ?? toDraft(initial));
     setSubmitted(false);
     setServerErrors({});
     setFormError(undefined);
-  }, [visible, initial]);
+  }, [visible, initial, restored]);
 
   const set = (patch: Partial<Draft>) => {
     setD((prev) => ({ ...prev, ...patch }));
@@ -308,128 +316,143 @@ function FormatModal({
   };
 
   return (
-    <Modal
-      visible={visible}
-      size="large"
-      onDismiss={onDismiss}
-      header={editingId !== null ? 'Edit statement format' : 'Create statement format'}
-      footer={
-        <Box float="right">
-          <SpaceBetween direction="horizontal" size="xs">
-            <Button variant="link" onClick={onDismiss}>
-              Cancel
-            </Button>
-            <Button variant="primary" loading={saving} onClick={save}>
-              Save
-            </Button>
-          </SpaceBetween>
-        </Box>
-      }
-    >
-      <Form errorText={formError}>
-        <SpaceBetween size="l">
-          <ColumnLayout columns={2}>
-            <FormField label="Name" errorText={err('name')}>
-              <Input value={d.name} onChange={(e) => set({ name: e.detail.value })} placeholder="e.g. Example Bank Visa" autoFocus />
-            </FormField>
-            <FormField
-              label="File name contains"
-              description="Case-insensitive. When several formats match a file, the longest pattern wins."
-              errorText={err('fileNamePattern')}
-            >
-              <Input value={d.fileNamePattern} onChange={(e) => set({ fileNamePattern: e.detail.value })} placeholder="e.g. example visa" />
-            </FormField>
-          </ColumnLayout>
-          <FormField label="File type">
-            <SegmentedControl
-              selectedId={d.fileType}
-              onChange={(e) => set({ fileType: e.detail.selectedId as Draft['fileType'] })}
-              options={[
-                { id: 'csv', text: 'CSV' },
-                { id: 'pdf', text: 'PDF' },
-              ]}
-            />
-          </FormField>
-
-          {d.fileType === 'pdf' ? (
-            <FormField
-              label="PDF layout"
-              description="Reading a PDF statement needs code written for that bank's layout. Choose one of the built-in layouts."
-              errorText={err('pdfLayout')}
-            >
-              <Select
-                selectedOption={layout ? { value: layout.id, label: layout.label, description: layout.description } : null}
-                options={layouts.map((l) => ({ value: l.id, label: l.label, description: l.description }))}
-                onChange={(e) => set({ pdfLayout: e.detail.selectedOption.value as PdfLayoutId })}
-                placeholder="Choose a layout"
+    <>
+      <Modal
+        visible={visible}
+        size="large"
+        onDismiss={onDismiss}
+        header={editingId !== null ? 'Edit statement format' : 'Create statement format'}
+        footer={
+          <Box float="right">
+            <SpaceBetween direction="horizontal" size="xs">
+              <Button variant="link" onClick={onDismiss}>
+                Cancel
+              </Button>
+              <Button variant="primary" loading={saving} onClick={save}>
+                Save
+              </Button>
+            </SpaceBetween>
+          </Box>
+        }
+      >
+        <Form errorText={formError}>
+          <SpaceBetween size="l">
+            <ColumnLayout columns={2}>
+              <FormField label="Name" errorText={err('name')}>
+                <Input value={d.name} onChange={(e) => set({ name: e.detail.value })} placeholder="e.g. Example Bank Visa" autoFocus />
+              </FormField>
+              <FormField
+                label="File name contains"
+                description="Case-insensitive. When several formats match a file, the longest pattern wins."
+                errorText={err('fileNamePattern')}
+              >
+                <Input value={d.fileNamePattern} onChange={(e) => set({ fileNamePattern: e.detail.value })} placeholder="e.g. example visa" />
+              </FormField>
+            </ColumnLayout>
+            <FormField label="File type">
+              <SegmentedControl
+                selectedId={d.fileType}
+                onChange={(e) => set({ fileType: e.detail.selectedId as Draft['fileType'] })}
+                options={[
+                  { id: 'csv', text: 'CSV' },
+                  { id: 'pdf', text: 'PDF' },
+                ]}
               />
             </FormField>
-          ) : (
-            <>
-              <FormField label="Statement kind">
-                <Tiles
-                  value={d.parser}
-                  onChange={(e) => set({ parser: e.detail.value as StatementParserKind })}
-                  columns={2}
-                  items={[
-                    {
-                      value: 'card',
-                      label: 'Credit card',
-                      description: 'One account per file. Rows are expenses, credits are refunds, and card payments are skipped. The account is chosen when importing or by its statement file pattern.',
-                    },
-                    {
-                      value: 'bank',
-                      label: 'Bank account',
-                      description: 'Each row has an account number. Money in becomes a deposit and money out an expense; payroll and interest count as income.',
-                    },
-                  ]}
+
+            {d.fileType === 'pdf' ? (
+              <FormField
+                label="PDF layout"
+                description={
+                  <>
+                    How the PDF is read. Layouts are managed under Administration → PDF layouts; create one here if none fits.
+                  </>
+                }
+                errorText={err('pdfLayout')}
+                secondaryControl={
+                  <Button iconName="add-plus" onClick={() => onCreateLayout(d)}>
+                    Create PDF layout
+                  </Button>
+                }
+              >
+                <Select
+                  selectedOption={layout ? { value: layout.id, label: layout.name, description: layout.description || undefined } : null}
+                  options={layouts.map((l) => ({ value: l.id, label: l.name, description: l.description || undefined }))}
+                  onChange={(e) => set({ pdfLayout: e.detail.selectedOption.value as PdfLayoutId })}
+                  placeholder="Choose a layout"
+                  statusType={layoutsLoading ? 'loading' : 'finished'}
+                  loadingText="Loading layouts"
+                  empty="No PDF layouts yet. Create one from sample statements."
+                  filteringType={layouts.length > 8 ? 'auto' : 'none'}
                 />
               </FormField>
-              <ColumnLayout columns={3}>
-                <FormField label="Rows to skip" description="Title or notes above the data." errorText={err('settings.headerRows')}>
-                  <Input type="number" inputMode="numeric" value={d.headerRows} onChange={(e) => set({ headerRows: e.detail.value })} />
-                </FormField>
-                <FormField label="Find columns by" stretch>
-                  <RadioGroup
-                    value={d.byHeader ? 'header' : 'position'}
-                    onChange={(e) => set({ byHeader: e.detail.value === 'header' })}
+            ) : (
+              <>
+                <FormField label="Statement kind">
+                  <Tiles
+                    value={d.parser}
+                    onChange={(e) => set({ parser: e.detail.value as StatementParserKind })}
+                    columns={2}
                     items={[
-                      { value: 'position', label: 'Position', description: 'Fixed column numbers' },
-                      { value: 'header', label: 'Header titles', description: 'The first row after the skipped ones names the columns' },
+                      {
+                        value: 'card',
+                        label: 'Credit card',
+                        description: 'One account per file. Rows are expenses, credits are refunds, and card payments are skipped. The account is chosen when importing or by its statement file pattern.',
+                      },
+                      {
+                        value: 'bank',
+                        label: 'Bank account',
+                        description: 'Each row has an account number. Money in becomes a deposit and money out an expense; payroll and interest count as income.',
+                      },
                     ]}
                   />
                 </FormField>
-                {!d.byHeader && (
-                  <FormField label="Number of columns" description="Rows with a different count are ignored." errorText={err('settings.columnCount')}>
-                    <Input type="number" inputMode="numeric" value={d.columnCount} onChange={(e) => set({ columnCount: e.detail.value })} />
+                <ColumnLayout columns={3}>
+                  <FormField label="Rows to skip" description="Title or notes above the data." errorText={err('settings.headerRows')}>
+                    <Input type="number" inputMode="numeric" value={d.headerRows} onChange={(e) => set({ headerRows: e.detail.value })} />
                   </FormField>
-                )}
-              </ColumnLayout>
-              <Container header={<Header variant="h3" description={d.byHeader ? 'Titles are matched ignoring case.' : 'Count columns from 1.'}>Columns</Header>}>
-                <ColumnLayout columns={2}>{COLUMN_KEYS.filter((k) => !COLUMN_FIELDS[k].bankOnly || d.parser === 'bank').map(columnField)}</ColumnLayout>
-              </Container>
-              <FormField
-                label="Date formats"
-                description="One per line, tried in order. %Y year, %m month number, %d day, %b month name (Jan), %B full month name, %y two-digit year."
-                errorText={err('settings.dateFormats') ?? Object.entries(serverErrors).find(([k]) => k.startsWith('settings.dateFormats.'))?.[1]}
-              >
-                <Textarea value={d.dateFormats} onChange={(e) => set({ dateFormats: e.detail.value })} rows={3} placeholder={'%Y-%m-%d\n%m/%d/%Y'} />
-              </FormField>
-              {/* Mounted only while open, so a previous sample doesn't linger. */}
-              {visible && <SamplePreview draft={d} onColumnCount={(n) => set({ columnCount: String(n) })} />}
-            </>
-          )}
-          <Toggle checked={d.isActive} onChange={(e) => set({ isActive: e.detail.checked })}>
-            Active
-          </Toggle>
-        </SpaceBetween>
-      </Form>
-    </Modal>
+                  <FormField label="Find columns by" stretch>
+                    <RadioGroup
+                      value={d.byHeader ? 'header' : 'position'}
+                      onChange={(e) => set({ byHeader: e.detail.value === 'header' })}
+                      items={[
+                        { value: 'position', label: 'Position', description: 'Fixed column numbers' },
+                        { value: 'header', label: 'Header titles', description: 'The first row after the skipped ones names the columns' },
+                      ]}
+                    />
+                  </FormField>
+                  {!d.byHeader && (
+                    <FormField label="Number of columns" description="Rows with a different count are ignored." errorText={err('settings.columnCount')}>
+                      <Input type="number" inputMode="numeric" value={d.columnCount} onChange={(e) => set({ columnCount: e.detail.value })} />
+                    </FormField>
+                  )}
+                </ColumnLayout>
+                <Container header={<Header variant="h3" description={d.byHeader ? 'Titles are matched ignoring case.' : 'Count columns from 1.'}>Columns</Header>}>
+                  <ColumnLayout columns={2}>{COLUMN_KEYS.filter((k) => !COLUMN_FIELDS[k].bankOnly || d.parser === 'bank').map(columnField)}</ColumnLayout>
+                </Container>
+                <FormField
+                  label="Date formats"
+                  description="One per line, tried in order. %Y year, %m month number, %d day, %b month name (Jan), %B full month name, %y two-digit year."
+                  errorText={err('settings.dateFormats') ?? Object.entries(serverErrors).find(([k]) => k.startsWith('settings.dateFormats.'))?.[1]}
+                >
+                  <Textarea value={d.dateFormats} onChange={(e) => set({ dateFormats: e.detail.value })} rows={3} placeholder={'%Y-%m-%d\n%m/%d/%Y'} />
+                </FormField>
+                {/* Mounted only while open, so a previous sample doesn't linger. */}
+                {visible && <SamplePreview draft={d} onColumnCount={(n) => set({ columnCount: String(n) })} />}
+              </>
+            )}
+            <Toggle checked={d.isActive} onChange={(e) => set({ isActive: e.detail.checked })}>
+              Active
+            </Toggle>
+          </SpaceBetween>
+        </Form>
+      </Modal>
+    </>
   );
 }
 
-function describeColumns(f: StatementFormat, layouts: PdfLayoutInfo[]): string {
-  if (f.fileType === 'pdf') return layouts.find((l) => l.id === f.pdfLayout)?.label ?? f.pdfLayout ?? '';
+function describeColumns(f: StatementFormat, layouts: PdfLayout[]): string {
+  if (f.fileType === 'pdf') return layouts.find((l) => l.id === f.pdfLayout)?.name ?? f.pdfLayout ?? '';
   const s = f.settings!;
   const keys = COLUMN_KEYS.filter((k) => !COLUMN_FIELDS[k].bankOnly || f.parser === 'bank');
   if (s.columnCount === null) {
@@ -440,16 +463,39 @@ function describeColumns(f: StatementFormat, layouts: PdfLayoutInfo[]): string {
 
 type TypeFilter = 'all' | 'csv' | 'pdf';
 
+/** Where the format dialog's draft waits while a PDF layout is created for it (this tab only). */
+const DRAFT_STASH = 'parsimony.statementFormatDraft';
+
 export default function StatementFormatsPage() {
   const { notify, notifyError } = useApp();
   const { canEdit } = useAuth();
   const formats = useAsync(() => api.statementFormats.list(), []);
-  const layouts = useAsync(() => api.statementFormats.pdfLayouts(), []);
+  const layouts = useAsync(() => api.pdfLayouts.list(), []);
   const [text, setText] = useState('');
   const [type, setType] = useState<TypeFilter>('all');
   const [selected, setSelected] = useState<StatementFormat[]>([]);
   /** undefined: closed. null initial: create. */
-  const [modal, setModal] = useState<{ initial: StatementFormat | null; editingId: number | null } | undefined>();
+  const [modal, setModal] = useState<{ initial: StatementFormat | null; editingId: number | null; restored?: Draft } | undefined>();
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+
+  // Back from creating a PDF layout for the format being edited: reopen it as it was, with the new layout chosen.
+  const restoredOnce = useRef(false);
+  useEffect(() => {
+    if (restoredOnce.current) return;
+    restoredOnce.current = true;
+    const stash = sessionStorage.getItem(DRAFT_STASH);
+    sessionStorage.removeItem(DRAFT_STASH);
+    const created = params.get('pdfLayout');
+    if (created) setParams({}, { replace: true });
+    if (!stash) return;
+    try {
+      const { initial, editingId, draft } = JSON.parse(stash) as { initial: StatementFormat | null; editingId: number | null; draft: Draft };
+      setModal({ initial, editingId, restored: created ? { ...draft, fileType: 'pdf', pdfLayout: created } : draft });
+    } catch {
+      // A stash from an older version: start afresh.
+    }
+  }, [params, setParams]);
   const [deleting, setDeleting] = useState<StatementFormat | null>(null);
 
   const items = useMemo(() => {
@@ -541,6 +587,12 @@ export default function StatementFormatsPage() {
         initial={modal?.initial ?? null}
         editingId={modal?.editingId ?? null}
         layouts={layouts.data ?? []}
+        layoutsLoading={layouts.loading}
+        restored={modal?.restored}
+        onCreateLayout={(draft) => {
+          sessionStorage.setItem(DRAFT_STASH, JSON.stringify({ initial: modal?.initial ?? null, editingId: modal?.editingId ?? null, draft }));
+          navigate(`/pdf-layouts/new?returnTo=${encodeURIComponent('/statement-formats')}`);
+        }}
         onDismiss={() => setModal(undefined)}
         onSaved={() => {
           setModal(undefined);

@@ -1,0 +1,346 @@
+import type { PdfFieldName, PdfFieldRule, PdfLayoutSpec, PdfPeriodSpec, PdfSampleResult, StatementFormatSettings, StatementParserKind } from '../../../../shared/types';
+import { readCsv } from './csv';
+import { extractPdfPages, pageText, type PdfPage } from './pdf-text';
+import { compileDateFormat, isoDate, pyFloat, splitlines, strptime, type PyDate } from './python-compat';
+
+/**
+ * The generic PDF statement engine. A layout (PdfLayoutSpec, stored in the database) says where things are;
+ * this module reads any statement with it. It holds nothing specific to a bank.
+ *
+ * Pipeline: the page text is cut into a grid of cells by the layout's tab stops (pdf-text.ts), the strip
+ * characters are removed, then each row in turn may: split leading dates back out of the description, start
+ * a new day, set a statement field (account number, totals), carry the statement period, date a transaction,
+ * and complete one once its amount is seen. Completed transactions become rows for the card or bank row
+ * parser (parsers.ts), and are reconciled against the totals the layout reads.
+ */
+
+/** The rows a layout emits are read with these fixed settings. */
+export const PDF_ROW_SETTINGS: Record<StatementParserKind, StatementFormatSettings> = {
+  bank: {
+    headerRows: 0,
+    columnCount: 5,
+    columns: { account: 0, date: 1, description: 2, cheque: null, debit: 3, credit: 4 },
+    headerNames: null,
+    dateFormats: ['%Y-%m-%d'],
+  },
+  card: {
+    headerRows: 0,
+    columnCount: 3,
+    columns: { account: null, date: 0, description: 1, cheque: null, debit: 2, credit: 2 },
+    headerNames: null,
+    dateFormats: ['%Y-%m-%d'],
+  },
+};
+
+/** Text matched by a period or field pattern is capped, so no row can make a pattern run long. */
+const MAX_MATCH_TEXT = 2_000;
+
+const money = (n: number) => n.toFixed(2);
+const cmp = (a: PyDate, b: PyDate) => isoDate(a).localeCompare(isoDate(b));
+const round2 = (n: number) => Math.round(n * 100) / 100;
+const escape = (s: string) => s.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&');
+
+export const hasYear = (format: string) => /%[Yy]/.test(format);
+
+/** The format with its year directive (and the separator next to it) removed: "%b %d %Y" → "%b %d", "%Y-%m-%d" → "%m-%d". */
+export function withoutYear(format: string): string {
+  return format
+    .replace(/%[Yy]/, '')
+    .replace(/^[\s\-/.]+|[\s\-/.]+$/g, '')
+    .replace(/([\s\-/.])[\s\-/.]+/g, '$1');
+}
+
+/** A date format's pattern without anchors or named groups, to embed in a larger pattern. */
+function dateSource(format: string): string {
+  return compileDateFormat(format)
+    .source.replace(/^\^/, '')
+    .replace(/\(\?<\w+>/g, '(?:');
+}
+
+/** Literal text that tolerates the grid's artefacts: words split across cells, or cells joined without a space. */
+function looseLiteral(text: string): string {
+  return text
+    .trim()
+    .split(/\s+/)
+    .map((word) => [...word].map(escape).join(' ?'))
+    .join(' ?');
+}
+
+/** "<prefix> <start> <separator> <end>": the start date may leave out its year. */
+export function periodPattern(p: PdfPeriodSpec): RegExp {
+  const full = dateSource(p.dateFormat);
+  const short = dateSource(withoutYear(p.dateFormat));
+  const prefix = p.prefix.trim() ? `${looseLiteral(p.prefix)} ?` : '';
+  return new RegExp(`${prefix}(${full}|${short}) ?${looseLiteral(p.separator)} ?(${full})`, 'i');
+}
+
+/** Reads a matched period; a start without a year takes the end's, or the one before when that would put it after the end. */
+export function readPeriod(p: PdfPeriodSpec, from: string, to: string): { start: PyDate; end: PyDate } | null {
+  const end = strptime(to, p.dateFormat);
+  if (!end) return null;
+  let start = strptime(from, p.dateFormat);
+  if (!start) {
+    const format = `${withoutYear(p.dateFormat)} %Y`;
+    start = strptime(`${from} ${end.year}`, format);
+    if (start && cmp(start, end) > 0) start = strptime(`${from} ${end.year - 1}`, format);
+  }
+  return start ? { start, end } : null;
+}
+
+/** "<date> <date> … <description>" in one cell: as many dates as there are columns before the description. */
+function mergedDatesPattern(format: string, dateCells: number): RegExp {
+  const date = `(${dateSource(format)})`;
+  return new RegExp(`^${Array(dateCells).fill(date).join(' +')} +(\\S.*)$`, 'i');
+}
+
+function labelMatches(rule: PdfFieldRule, label: string): boolean {
+  const norm = (s: string) => (rule.caseSensitive ? s : s.toLowerCase());
+  const l = norm(label.trim());
+  return rule.labels.some((text) => {
+    const t = norm(text);
+    switch (rule.match) {
+      case 'startsWith':
+        return l.startsWith(t);
+      case 'endsWith':
+        return l.endsWith(t);
+      case 'equals':
+        return l === t.trim();
+      case 'contains':
+        return l.includes(t);
+    }
+  });
+}
+
+export interface PdfLayoutResult {
+  parser: StatementParserKind;
+  settings: StatementFormatSettings;
+  /** Rows for the row parser (see PDF_ROW_SETTINGS). */
+  rows: string[][];
+  warnings: string[];
+  /** For previews (layout editor, analysis). */
+  detail: Omit<PdfSampleResult, 'fileName' | 'warnings'>;
+}
+
+/** The statement's rows: each page cut by the layout's grid, with the strip characters removed. */
+export function layoutRows(spec: PdfLayoutSpec, pages: PdfPage[]): { page: number; cells: string[] }[] {
+  const out: { page: number; cells: string[] }[] = [];
+  for (const page of pages) {
+    let text = pageText(page, spec.grid);
+    for (const c of spec.stripCharacters) text = text.replaceAll(c, '');
+    for (const line of splitlines(text)) out.push({ page: page.pageNo, cells: readCsv(line, '\t')[0] ?? [] });
+  }
+  return out;
+}
+
+/** Reads a statement's pages with a layout. Never throws on odd content: problems are warnings. */
+export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: string): PdfLayoutResult {
+  const t = spec.transactions;
+  const warnings: string[] = [];
+  const grid = layoutRows(spec, pages);
+  const has = (f: PdfFieldName) => spec.fields.some((r) => r.field === f);
+  const needAccount = spec.kind === 'bank' && has('accountNumber');
+  const periodRe = spec.period ? periodPattern(spec.period) : null;
+  const splitRe = t.splitMergedDates && t.descriptionColumn > 0 ? mergedDatesPattern(t.dateFormat, t.descriptionColumn) : null;
+  const yearInFormat = hasYear(t.dateFormat);
+
+  const fields: { accountNumber: string | null; totalDebits: number | null; totalCredits: number | null } = { accountNumber: null, totalDebits: null, totalCredits: null };
+  let start: PyDate | null = null;
+  let end: PyDate | null = null;
+  let txDate: PyDate | null = null;
+  /** everyRow: the current transaction's description. */
+  let description: string | null = null;
+  /** dayGroups: description lines held until the line with the amount. */
+  let pending: string[] = [];
+  let debits = 0;
+  let credits = 0;
+  const out: string[][] = [];
+  const transactions: PdfLayoutResult['detail']['transactions'] = [];
+
+  /** The date in a date cell, or null when it isn't one (or, without a year, falls outside the period). */
+  const dateOf = (value: string): PyDate | null => {
+    if (yearInFormat) return strptime(value, t.dateFormat);
+    if (!start || !end) return null;
+    for (const year of [end.year, start.year]) {
+      const dt = strptime(`${value} ${year}`, `${t.dateFormat} %Y`);
+      if (!dt) break;
+      if (cmp(start, dt) <= 0 && cmp(dt, end) <= 0) return dt;
+    }
+    return null;
+  };
+
+  /** The row's amounts as numbers (0 when absent), and the text the row parser gets. */
+  const amountsOf = (cell: (i: number) => string) => {
+    const a = t.amounts;
+    if (a.style === 'split') {
+      const debit = pyFloat(cell(a.debitColumn)) ?? 0;
+      const credit = pyFloat(cell(a.creditColumn)) ?? 0;
+      return { debit, credit, debitText: cell(a.debitColumn), creditText: cell(a.creditColumn), signedText: debit ? cell(a.debitColumn) : credit ? String(-credit) : '' };
+    }
+    const n = pyFloat(cell(a.column)) ?? 0;
+    const signed = a.positive === 'debit' ? n : -n;
+    return {
+      debit: signed > 0 ? signed : 0,
+      credit: signed < 0 ? -signed : 0,
+      debitText: signed > 0 ? String(signed) : '',
+      creditText: signed < 0 ? String(-signed) : '',
+      signedText: a.positive === 'debit' ? cell(a.column) : String(signed),
+    };
+  };
+
+  const emit = (date: PyDate, text: string, amounts: ReturnType<typeof amountsOf>) => {
+    const iso = isoDate(date);
+    out.push(spec.kind === 'bank' ? [fields.accountNumber ?? '', iso, text, amounts.debitText, amounts.creditText] : [iso, text, amounts.signedText]);
+    transactions.push({ date: iso, description: text, debit: amounts.debit || null, credit: amounts.credit || null, accountNumber: spec.kind === 'bank' ? fields.accountNumber : null });
+    debits += amounts.debit;
+    credits += amounts.credit;
+  };
+
+  /**
+   * everyRow with `descriptionAfterAmount`: the transaction being read. It is emitted when the next one starts,
+   * when a line with other content ends it ("Total withdrawals", "CONTINUED…"), at a page break, or at the end.
+   */
+  const trailing = t.rowStyle === 'everyRow' && t.descriptionAfterAmount === true;
+  let open: { date: PyDate; lines: string[]; amounts: ReturnType<typeof amountsOf> | null; page: number } | null = null;
+  const flush = () => {
+    if (open?.amounts) emit(open.date, open.lines.join(' '), open.amounts);
+    open = null;
+  };
+
+  for (const { page, cells } of grid) {
+    // A description doesn't continue onto the next page (the page's header and footer would join it).
+    if (open && open.page !== page) flush();
+    const row = [...cells];
+    if (splitRe) {
+      // Dates and description drawn as one text run land in one cell; split them back into their columns.
+      const lead = splitRe.exec(row.slice(0, t.descriptionColumn + 1).filter(Boolean).join(' '));
+      if (lead) row.splice(0, t.descriptionColumn + 1, ...lead.slice(1));
+    }
+    const cell = (i: number) => row[i] ?? '';
+    // Anything in the date column (a new day's first transaction, or a table header) ends held description lines.
+    if (t.rowStyle === 'dayGroups' && cell(t.dateColumn)) pending = [];
+
+    const values = row.filter(Boolean);
+    if (values.length >= 2) {
+      const value = values.at(-1)!;
+      for (const rule of spec.fields) {
+        const label = rule.labelSource === 'previousCell' ? values.at(-2)! : values.slice(0, -1).join('');
+        if (!labelMatches(rule, label.slice(0, MAX_MATCH_TEXT))) continue;
+        if (rule.field === 'accountNumber') {
+          if (fields.accountNumber === null) fields.accountNumber = value;
+          continue;
+        }
+        const n = pyFloat(rule.ignoreSign ? value.replace(/[+-]/g, '') : value);
+        const current = fields[rule.field];
+        if (rule.combine === 'set') {
+          if (current === null) fields[rule.field] = n;
+        } else if (current !== null) {
+          if (n === null) warnings.push(`${fileName}: couldn't read the statement's ${label.trim().toLowerCase()} total ("${value.trim()}").`);
+          else fields[rule.field] = round2(current + n);
+        }
+      }
+    }
+
+    if (spec.period && periodRe && (start === null || end === null)) {
+      // The grid sometimes splits the period mid-word, so try the cells joined both ways.
+      let matched = false;
+      for (const sep of [' ', '']) {
+        const m = periodRe.exec(values.join(sep).replace(/\s+/g, ' ').slice(0, MAX_MATCH_TEXT));
+        if (!m) continue;
+        matched = true;
+        const period = readPeriod(spec.period, m[1], m[2]);
+        if (period) {
+          ({ start, end } = period);
+          break;
+        }
+      }
+      // The period line is never a transaction (its dates would otherwise read as one).
+      if (matched) continue;
+    }
+
+    let dated = false;
+    if ((!spec.period || (start && end)) && (!needAccount || fields.accountNumber !== null)) {
+      const dt = dateOf(cell(t.dateColumn));
+      if (dt) {
+        txDate = dt;
+        dated = true;
+        if (t.rowStyle === 'everyRow') description = cell(t.descriptionColumn);
+      }
+    }
+    if (!txDate) continue;
+
+    if (trailing) {
+      const desc = cell(t.descriptionColumn);
+      const amounts = amountsOf(cell);
+      const hasAmount = !!(amounts.debit || amounts.credit);
+      if (dated) {
+        flush();
+        open = { date: txDate, lines: desc ? [desc] : [], amounts: hasAmount ? amounts : null, page };
+      } else if (open) {
+        // What ends a transaction besides a new date: something in the date column ("CONTINUED…"), or a number
+        // elsewhere on the line (a total). Text off to the side (a side panel sharing the row) doesn't.
+        const other = row.some((c, i) => c && i !== t.descriptionColumn && (i === t.dateColumn || pyFloat(c) !== null));
+        // Description lines belong to the transaction, before or after its amount.
+        if (desc && !other) open.lines.push(desc);
+        else if (hasAmount && !open.amounts) {
+          if (desc) open.lines.push(desc);
+          open.amounts = amounts;
+        }
+        else if (other) flush();
+      }
+    } else if (t.rowStyle === 'everyRow') {
+      if (!description) continue;
+      // A description that wraps before its amount continues on the following lines, up to the amount.
+      // Lines after the amount (such as a reference number) aren't part of it: the transaction ends there.
+      if (!dated && cell(t.descriptionColumn)) description += ` ${cell(t.descriptionColumn)}`;
+      const amounts = amountsOf(cell);
+      if (amounts.debit || amounts.credit) {
+        emit(txDate, description, amounts);
+        txDate = null;
+        description = null;
+      }
+    } else if (cell(t.descriptionColumn)) {
+      // A description that wraps puts its amounts on its last line, so description-only lines are held until then.
+      const amounts = amountsOf(cell);
+      if (amounts.debit || amounts.credit) {
+        emit(txDate, [...pending, cell(t.descriptionColumn)].join(' '), amounts);
+        pending = [];
+      } else if (row.some((c, i) => c && i !== t.dateColumn && i !== t.descriptionColumn)) {
+        // A line with other content but no amount ("Opening balance") ends any description.
+        pending = [];
+      } else {
+        pending.push(cell(t.descriptionColumn));
+      }
+    }
+  }
+
+  flush();
+  if (out.length === 0) warnings.push(`${fileName}: no transactions were found in this statement.`);
+  for (const [field, label, found] of [
+    ['totalDebits', 'withdrawals', debits],
+    ['totalCredits', 'deposits', credits],
+  ] as const) {
+    if (!has(field)) continue;
+    const expected = fields[field];
+    const total = round2(found);
+    if (expected === null) warnings.push(`${fileName}: couldn't find the statement's total ${label}; found $${money(total)} in transactions.`);
+    else if (total !== expected) warnings.push(`${fileName}: the statement lists $${money(expected)} in ${label}, but the transactions found add up to $${money(total)}.`);
+  }
+
+  const shown: PdfSampleResult['fields'] = {};
+  if (fields.accountNumber !== null) shown.accountNumber = fields.accountNumber;
+  if (fields.totalDebits !== null) shown.totalDebits = money(fields.totalDebits);
+  if (fields.totalCredits !== null) shown.totalCredits = money(fields.totalCredits);
+  return {
+    parser: spec.kind,
+    settings: PDF_ROW_SETTINGS[spec.kind],
+    // Re-read as the original did (cells joined with tabs and parsed again), so quoting behaves the same.
+    rows: out.map((cells) => readCsv(cells.join('\t'), '\t')[0] ?? []),
+    warnings,
+    detail: { grid, transactions, period: start && end ? { start: isoDate(start), end: isoDate(end) } : null, fields: shown },
+  };
+}
+
+/** Reads a PDF statement with a layout. Throws only when the file isn't a readable PDF. */
+export async function runPdfLayout(spec: PdfLayoutSpec, data: Uint8Array, fileName: string): Promise<PdfLayoutResult> {
+  return applyLayout(spec, await extractPdfPages(data), fileName);
+}

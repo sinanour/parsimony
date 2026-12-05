@@ -2,7 +2,8 @@ import type { Db } from '../../db';
 import { readCsv } from './csv';
 import { formatForFile } from './formats';
 import { parseRows, type ParsedRecord } from './parsers';
-import { PDF_LAYOUTS } from './pdf-layouts';
+import { runPdfLayout } from './pdf-engine';
+import { findLayout } from './pdf-layouts';
 
 export interface StatementParseResult {
   formatName: string | null;
@@ -38,18 +39,18 @@ export async function parseStatementFile(db: Db, fileName: string, content: Buff
   let parser = format.parser;
   let settings = format.settings;
   if (format.fileType === 'pdf') {
-    const layout = PDF_LAYOUTS[format.pdfLayout!];
+    const layout = findLayout(db, format.pdfLayout!);
     if (!layout) return { formatName: format.name, records: [], unknownAccountNumbers: [], warnings: [`${format.name}: unknown PDF layout "${format.pdfLayout}".`] };
     let extracted;
     try {
-      extracted = await layout.extract(new Uint8Array(content), fileName);
+      extracted = await runPdfLayout(layout.spec, new Uint8Array(content), fileName);
     } catch (e) {
       return { formatName: format.name, records: [], unknownAccountNumbers: [], warnings: [`${fileName} could not be read as a PDF: ${e instanceof Error ? e.message : e}`] };
     }
     rows = extracted.rows;
     warnings.push(...extracted.warnings);
-    parser = layout.parser;
-    settings = layout.settings;
+    parser = extracted.parser;
+    settings = extracted.settings;
   } else {
     const text = new TextDecoder('utf-8').decode(content).replace(/^\uFEFF/, '');
     rows = readCsv(text);

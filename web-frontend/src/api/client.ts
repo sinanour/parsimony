@@ -39,7 +39,13 @@ import type {
   Scope,
   PeriodTotalsQuery,
   PeriodTotalsReport,
-  PdfLayoutInfo,
+  PdfLayout,
+  PdfLayoutAnalysis,
+  PdfLayoutAnalyzeRequest,
+  PdfLayoutInput,
+  PdfLayoutTestRequest,
+  PdfSampleFile,
+  PdfSampleResult,
   StatementFormat,
   StatementFormatInput,
   TransactionQuery,
@@ -164,6 +170,19 @@ function qs(params: object): string {
   return s ? `?${s}` : '';
 }
 
+/** A file's bytes as base64, encoded in chunks so large files don't overflow the call stack. */
+async function base64(file: Blob): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const chunks: string[] = [];
+  for (let i = 0; i < bytes.length; i += 0x8000) chunks.push(String.fromCharCode(...bytes.subarray(i, i + 0x8000)));
+  return btoa(chunks.join(''));
+}
+
+/** Sample files for the PDF layout analyze/test endpoints. */
+export function toSampleFiles(files: File[]): Promise<PdfSampleFile[]> {
+  return Promise.all(files.map(async (f) => ({ name: f.name, data: await base64(f) })));
+}
+
 export interface PaymentQuery {
   payeeIdx?: number;
   accountIdx?: number;
@@ -265,10 +284,21 @@ export const api = {
 
   statementFormats: {
     list: () => request<StatementFormat[]>('GET', '/api/statement-formats'),
-    pdfLayouts: () => request<PdfLayoutInfo[]>('GET', '/api/statement-formats/pdf-layouts'),
     create: (f: StatementFormatInput) => request<StatementFormat>('POST', '/api/statement-formats', f),
     update: (id: number, f: StatementFormatInput) => request<StatementFormat>('PUT', `/api/statement-formats/${id}`, f),
     remove: (id: number) => request<void>('DELETE', `/api/statement-formats/${id}`),
+  },
+
+  pdfLayouts: {
+    list: () => request<PdfLayout[]>('GET', '/api/pdf-layouts'),
+    get: (id: string) => request<PdfLayout>('GET', `/api/pdf-layouts/${encodeURIComponent(id)}`),
+    create: (l: PdfLayoutInput) => request<PdfLayout>('POST', '/api/pdf-layouts', l),
+    update: (id: string, l: PdfLayoutInput) => request<PdfLayout>('PUT', `/api/pdf-layouts/${encodeURIComponent(id)}`, l),
+    remove: (id: string) => request<void>('DELETE', `/api/pdf-layouts/${encodeURIComponent(id)}`),
+    /** Infers a layout from sample statements, which the server reads in memory and doesn't store. */
+    analyze: (r: PdfLayoutAnalyzeRequest) => request<PdfLayoutAnalysis>('POST', '/api/pdf-layouts/analyze', r),
+    /** Runs a layout spec, saved or not, against sample statements. */
+    test: (r: PdfLayoutTestRequest) => request<PdfSampleResult[]>('POST', '/api/pdf-layouts/test', r),
   },
 
   reports: {

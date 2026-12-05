@@ -107,16 +107,32 @@ const tabStopFor = (x: number, stops: number[]) => {
   return stops.length;
 };
 
+/** A text line as pdfminer's layout analysis groups it: trimmed text and its horizontal extent and bottom. */
+export interface PdfLine {
+  text: string;
+  x0: number;
+  x1: number;
+  y0: number;
+}
+
+/** One page's upright text lines, in drawing order. */
+export interface PdfPage {
+  /** One-based. */
+  pageNo: number;
+  width: number;
+  height: number;
+  lines: PdfLine[];
+}
+
 /**
- * Extracts a PDF statement as text: one line per visual row (top to bottom), with the text of each
- * column (between tab stops) separated by tabs. Text that isn't upright (e.g. rotated margin notes) is
- * ignored. This is the same grid the original pdfminer-based parser built.
+ * Reads a PDF's upright text as lines grouped with pdfminer's rules. Text that isn't upright (e.g. rotated
+ * margin notes) is ignored. Throws when the data isn't a readable PDF.
  */
-export async function extractTabbedText(data: Uint8Array, stops: TabStops): Promise<string> {
+export async function extractPdfPages(data: Uint8Array): Promise<PdfPage[]> {
   const task = getDocument({ data, disableFontFace: true, verbosity: 0 });
   try {
     const doc = await task.promise;
-    const pages: string[] = [];
+    const pages: PdfPage[] = [];
     for (let pageNo = 1; pageNo <= doc.numPages; pageNo++) {
       const page = await doc.getPage(pageNo);
       const ctm = pageMatrix(page.view, page.rotate);
@@ -134,33 +150,51 @@ export async function extractTabbedText(data: Uint8Array, stops: TabStops): Prom
         runs.push({ text: t.str, x0: e, x1: e + t.width, y0: f + descent, y1: f + descent + size, charWidth: t.width / chars, size });
       }
       page.cleanup();
-
-      const tabStops = pageNo % 2 === 0 ? stops.evenPages : stops.oddPages;
-      const rows = new Map<number, { cells: string[]; rightEdges: (number | null)[] }>();
-      for (const line of groupLines(runs)) {
-        const text = line.text.trim();
-        if (!text) continue;
-        const y = line.y0 - (((line.y0 % stops.rowSnap) + stops.rowSnap) % stops.rowSnap);
-        let row = rows.get(y);
-        if (!row) {
-          row = { cells: Array(tabStops.length + 1).fill(''), rightEdges: Array(tabStops.length + 1).fill(null) };
-          rows.set(y, row);
-        }
-        const col = tabStopFor(line.x0, tabStops);
-        const right = row.rightEdges[col];
-        if (right !== null && line.x0 - right >= 0.5) row.cells[col] += ' ';
-        row.cells[col] += text;
-        row.rightEdges[col] = line.x1;
-      }
-      pages.push(
-        [...rows.keys()]
-          .sort((p, q) => q - p)
-          .map((y) => rows.get(y)!.cells.join('\t'))
-          .join('\n'),
-      );
+      const [vx0, vy0, vx1, vy1] = page.view;
+      const lines = groupLines(runs)
+        .map(({ text, x0, x1, y0 }) => ({ text: text.trim(), x0, x1, y0 }))
+        .filter((l) => l.text);
+      pages.push({ pageNo, width: Math.abs(vx1 - vx0), height: Math.abs(vy1 - vy0), lines });
     }
-    return pages.join('\n');
+    return pages;
   } finally {
     await task.destroy();
   }
+}
+
+/**
+ * Cuts a page into rows (top to bottom) of cells between the tab stops: lines whose bottoms fall in the same
+ * band of `rowSnap` points share a row, and lines in the same cell are joined (with a space where they don't touch).
+ */
+export function pageRows(page: PdfPage, stops: TabStops): string[][] {
+  const tabStops = page.pageNo % 2 === 0 ? stops.evenPages : stops.oddPages;
+  const rows = new Map<number, { cells: string[]; rightEdges: (number | null)[] }>();
+  for (const line of page.lines) {
+    const y = line.y0 - (((line.y0 % stops.rowSnap) + stops.rowSnap) % stops.rowSnap);
+    let row = rows.get(y);
+    if (!row) {
+      row = { cells: Array(tabStops.length + 1).fill(''), rightEdges: Array(tabStops.length + 1).fill(null) };
+      rows.set(y, row);
+    }
+    const col = tabStopFor(line.x0, tabStops);
+    const right = row.rightEdges[col];
+    if (right !== null && line.x0 - right >= 0.5) row.cells[col] += ' ';
+    row.cells[col] += line.text;
+    row.rightEdges[col] = line.x1;
+  }
+  return [...rows.keys()].sort((p, q) => q - p).map((y) => rows.get(y)!.cells);
+}
+
+/** A page as tab-separated text: one line per row, cells separated by tabs. */
+export const pageText = (page: PdfPage, stops: TabStops) =>
+  pageRows(page, stops)
+    .map((cells) => cells.join('\t'))
+    .join('\n');
+
+/**
+ * Extracts a PDF statement as text: one line per visual row (top to bottom), with the text of each
+ * column (between tab stops) separated by tabs. This is the same grid the original pdfminer-based parser built.
+ */
+export async function extractTabbedText(data: Uint8Array, stops: TabStops): Promise<string> {
+  return (await extractPdfPages(data)).map((p) => pageText(p, stops)).join('\n');
 }

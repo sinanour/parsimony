@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { bool, type Db } from '../../db';
 import { conflict, notFound } from '../../http';
-import type { PdfLayoutInfo, StatementColumns, StatementFormat, StatementFormatInput } from '../../../../shared/types';
-import { PDF_LAYOUT_IDS, PDF_LAYOUTS } from './pdf-layouts';
+import type { StatementColumns, StatementFormat, StatementFormatInput } from '../../../../shared/types';
+import { assertLayoutExists } from './pdf-layouts';
 import { compileDateFormat } from './python-compat';
 
 const column = z.number().int().min(0).max(199).nullable();
@@ -42,7 +42,7 @@ export const statementFormatInput = z
     fileType: z.enum(['csv', 'pdf']),
     parser: z.enum(['card', 'bank']).nullable(),
     settings: settingsSchema.nullable(),
-    pdfLayout: z.enum(PDF_LAYOUT_IDS).nullable(),
+    pdfLayout: z.string().trim().min(1).max(100).nullable(),
     isActive: z.boolean(),
   })
   .superRefine((f, ctx) => {
@@ -75,8 +75,6 @@ export const statementFormatInput = z
       ? { ...f, parser: null, settings: null }
       : { ...f, pdfLayout: null, settings: { ...f.settings!, headerNames: f.settings!.columnCount === null ? f.settings!.headerNames : null } },
   );
-
-export const pdfLayoutInfo = (): PdfLayoutInfo[] => Object.values(PDF_LAYOUTS).map(({ id, label, description }) => ({ id, label, description }));
 
 function fromRow(r: Record<string, unknown>): StatementFormat {
   return {
@@ -112,6 +110,7 @@ function assertPatternFree(db: Db, f: StatementFormatInput, id?: number) {
 const columnsOf = (f: StatementFormatInput) => [f.name, f.fileNamePattern, f.fileType, f.parser, f.settings ? JSON.stringify(f.settings) : null, f.pdfLayout, f.isActive];
 
 export function createFormat(db: Db, f: StatementFormatInput): StatementFormat {
+  assertLayoutExists(db, f.pdfLayout);
   assertPatternFree(db, f);
   const { lastInsertRowid } = db.run(
     'INSERT INTO statement_format (name, file_name_pattern, file_type, parser, settings, pdf_layout, is_active) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -122,6 +121,7 @@ export function createFormat(db: Db, f: StatementFormatInput): StatementFormat {
 
 export function updateFormat(db: Db, id: number, f: StatementFormatInput): StatementFormat {
   getFormat(db, id);
+  assertLayoutExists(db, f.pdfLayout);
   assertPatternFree(db, f, id);
   db.run(
     'UPDATE statement_format SET name = ?, file_name_pattern = ?, file_type = ?, parser = ?, settings = ?, pdf_layout = ?, is_active = ? WHERE statement_format_idx = ?',

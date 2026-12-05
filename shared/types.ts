@@ -278,7 +278,8 @@ export type StatementFileType = 'csv' | 'pdf';
  * `bank`: each row carries an account number; positive amounts are deposits, negative are expenses.
  */
 export type StatementParserKind = 'card' | 'bank';
-export type PdfLayoutId = 'rbc-bank-statement' | 'rbc-visa-statement';
+/** A PDF layout's stable key (e.g. `rbc-bank-statement`), referenced by PDF statement formats. */
+export type PdfLayoutId = string;
 
 /** Zero-based column positions; null when the statement has no such column. */
 export interface StatementColumns {
@@ -323,10 +324,129 @@ export interface StatementFormat extends StatementFormatInput {
   statementFormatIdx: number;
 }
 
-export interface PdfLayoutInfo {
-  id: PdfLayoutId;
-  label: string;
+/** Column boundaries (x positions in points, ascending) that cut each page into cells. */
+export interface PdfGrid {
+  oddPages: number[];
+  evenPages: number[];
+  /** Lines whose bottoms fall in the same band of this many points form one row. */
+  rowSnap: number;
+}
+
+/** "<prefix> <start date> <separator> <end date>", e.g. "STATEMENT FROM DEC 15 TO JAN 14 2026". */
+export interface PdfPeriodSpec {
+  /** Text just before the start date; empty when the dates aren't introduced by a label. */
+  prefix: string;
+  /** The word between the two dates, e.g. "to". */
+  separator: string;
+  /** strptime format of a date with its year (the start date may leave the year out), e.g. "%B %d %Y". */
+  dateFormat: string;
+}
+
+export type PdfFieldName = 'accountNumber' | 'totalDebits' | 'totalCredits';
+
+/** Reads a statement-level value (account number, totals) from a row: the last non-empty cell, next to a label. */
+export interface PdfFieldRule {
+  field: PdfFieldName;
+  /** Label texts; any of them may match. */
+  labels: string[];
+  match: 'startsWith' | 'endsWith' | 'equals' | 'contains';
+  /** `previousCell`: the label is the non-empty cell just before the value. `allBefore`: all non-empty cells before it, joined without spaces. */
+  labelSource: 'previousCell' | 'allBefore';
+  caseSensitive: boolean;
+  /** Totals: drop "+" and "-" from the value before reading it. */
+  ignoreSign: boolean;
+  /** `set`: the first readable match sets the field. `add`: once the field is set, matches add to it (e.g. interest and fees on top of purchases). */
+  combine: 'set' | 'add';
+}
+
+export type PdfAmountSpec =
+  | { style: 'split'; debitColumn: number; creditColumn: number }
+  | { style: 'signed'; column: number; positive: 'debit' | 'credit' };
+
+export interface PdfTransactionSpec {
+  /** Zero-based cell index of the date. */
+  dateColumn: number;
+  /** strptime format; without a year (e.g. "%d %b"), dates take the year that puts them inside the statement period. */
+  dateFormat: string;
+  descriptionColumn: number;
+  amounts: PdfAmountSpec;
+  /**
+   * `everyRow`: every transaction starts on a line with its own date; its description may continue on the
+   * lines below, up to the amount, and lines after the amount are ignored.
+   * `dayGroups`: a date starts a day; transactions without a date share it, and description lines are held
+   * until the line with the amount.
+   */
+  rowStyle: 'everyRow' | 'dayGroups';
+  /**
+   * `everyRow` only: description lines after the amount belong to the transaction too, up to the next date
+   * (amount on the first line, details below it). Off: lines after the amount (e.g. reference numbers) are
+   * ignored. Absent in layouts saved before it existed, which means off.
+   */
+  descriptionAfterAmount?: boolean;
+  /** Leading date cells that ran into the description (one text run) are split back out with `dateFormat`. */
+  splitMergedDates: boolean;
+}
+
+/** Everything the generic PDF engine needs to read one family of statements. */
+export interface PdfLayoutSpec {
+  kind: StatementParserKind;
+  grid: PdfGrid;
+  /** Characters removed from the statement text before it is read (thousands separators, currency signs). */
+  stripCharacters: string;
+  period: PdfPeriodSpec | null;
+  fields: PdfFieldRule[];
+  transactions: PdfTransactionSpec;
+}
+
+export interface PdfLayoutInput {
+  name: string;
   description: string;
+  spec: PdfLayoutSpec;
+}
+
+export interface PdfLayout extends PdfLayoutInput {
+  id: PdfLayoutId;
+  /** Names of the statement formats that use this layout. */
+  usedBy: string[];
+  updatedAt: string;
+}
+
+/** A sample PDF sent for analysis or testing (at most 5 per request). */
+export interface PdfSampleFile {
+  name: string;
+  /** The file's bytes, base64-encoded. */
+  data: string;
+}
+
+export interface PdfSampleResult {
+  fileName: string;
+  /** The text grid as the layout cuts it: one entry per row, with its page and cells. */
+  grid: { page: number; cells: string[] }[];
+  /** Rows the layout extracted, in the row parser's column order. */
+  transactions: { date: string; description: string; debit: number | null; credit: number | null; accountNumber: string | null }[];
+  period: { start: string; end: string } | null;
+  fields: Partial<Record<PdfFieldName, string>>;
+  warnings: string[];
+}
+
+export interface PdfLayoutTestRequest {
+  spec: PdfLayoutSpec;
+  files: PdfSampleFile[];
+}
+
+export interface PdfLayoutAnalyzeRequest {
+  files: PdfSampleFile[];
+  /** Optional hint; inferred when absent. */
+  kind?: StatementParserKind;
+}
+
+export interface PdfLayoutAnalysis {
+  spec: PdfLayoutSpec;
+  /** Suggested layout name (from the samples' common text), possibly empty. */
+  suggestedName: string;
+  /** What couldn't be inferred, or was guessed. */
+  notes: string[];
+  samples: PdfSampleResult[];
 }
 
 export interface ImportCommitRequest {

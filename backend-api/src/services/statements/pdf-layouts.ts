@@ -1,238 +1,223 @@
-import type { PdfLayoutId, StatementFormatSettings, StatementParserKind } from '../../../../shared/types';
-import { readCsv } from './csv';
-import { extractTabbedText, type TabStops } from './pdf-text';
-import { isoDate, pyFloat, splitlines, strptime, type PyDate } from './python-compat';
+import { z } from 'zod';
+import type { Db } from '../../db';
+import { badRequest, conflict, notFound } from '../../http';
+import type { PdfLayout, PdfLayoutInput, PdfLayoutSpec } from '../../../../shared/types';
+import { hasYear, withoutYear } from './pdf-engine';
+import { compileDateFormat } from './python-compat';
 
 /**
- * A built-in PDF layout: bank-specific code that turns a statement into rows, plus the CSV settings
- * those rows are then read with. Layouts need code (they find statement periods and totals), so they
- * can't be defined in the database; statement formats pick one by id.
+ * PDF layouts: the parsing metadata for one family of PDF statements, stored in `pdf_layout` and read by the
+ * generic engine (pdf-engine.ts). Statement formats reference a layout by its key.
  */
-export interface PdfLayout {
-  id: PdfLayoutId;
-  label: string;
+
+export const LAYOUT_LIMITS = { name: 200, description: 1_000, label: 200, labels: 10, rules: 20, stops: 30, keyLength: 60 } as const;
+
+/** A strptime format the engine can use: it compiles, and has a day and a month. */
+const dateFormat = (what: string) =>
+  z
+    .string()
+    .trim()
+    .min(1, 'is required')
+    .max(100)
+    .superRefine((f, ctx) => {
+      try {
+        compileDateFormat(f);
+      } catch (e) {
+        return ctx.addIssue({ code: 'custom', message: (e as Error).message });
+      }
+      if (!/%d/.test(f) || !/%[bBm]/.test(f)) ctx.addIssue({ code: 'custom', message: `${what} needs a day (%d) and a month (%b, %B or %m)` });
+    });
+
+const column = z.number().int().min(0).max(LAYOUT_LIMITS.stops);
+const stops = z
+  .array(z.number().finite().min(0).max(10_000))
+  .max(LAYOUT_LIMITS.stops)
+  .refine((s) => s.every((x, i) => i === 0 || x > s[i - 1]), 'Column boundaries must increase from left to right');
+const text = (min: number) =>
+  z
+    .string()
+    .max(LAYOUT_LIMITS.label)
+    .refine((s) => s.trim().length >= min, min ? 'is required' : '');
+
+const fieldRule = z
+  .object({
+    field: z.enum(['accountNumber', 'totalDebits', 'totalCredits']),
+    // Label texts are compared as written (a trailing space can matter: "total deposits ").
+    labels: z.array(text(1)).min(1, 'Add at least one label').max(LAYOUT_LIMITS.labels),
+    match: z.enum(['startsWith', 'endsWith', 'equals', 'contains']),
+    labelSource: z.enum(['previousCell', 'allBefore']),
+    caseSensitive: z.boolean(),
+    ignoreSign: z.boolean(),
+    combine: z.enum(['set', 'add']),
+  })
+  .refine((r) => !(r.field === 'accountNumber' && r.combine === 'add'), { message: 'An account number can only be set', path: ['combine'] });
+
+const specSchema = z
+  .object({
+    kind: z.enum(['bank', 'card']),
+    grid: z.object({ oddPages: stops, evenPages: stops, rowSnap: z.number().min(0.5).max(50) }),
+    stripCharacters: z
+      .string()
+      .max(20)
+      .refine((s) => !/[\s\d]/.test(s), 'Digits and spaces can’t be stripped'),
+    period: z
+      .object({
+        prefix: text(0),
+        separator: text(1),
+        dateFormat: dateFormat('The period date format').refine(hasYear, 'The period date format needs a year (%Y or %y)'),
+      })
+      .nullable(),
+    fields: z.array(fieldRule).max(LAYOUT_LIMITS.rules),
+    transactions: z.object({
+      dateColumn: column,
+      dateFormat: dateFormat('The transaction date format'),
+      descriptionColumn: column,
+      amounts: z.discriminatedUnion('style', [
+        z.object({ style: z.literal('split'), debitColumn: column, creditColumn: column }),
+        z.object({ style: z.literal('signed'), column, positive: z.enum(['debit', 'credit']) }),
+      ]),
+      rowStyle: z.enum(['everyRow', 'dayGroups']),
+      descriptionAfterAmount: z.boolean().optional(),
+      splitMergedDates: z.boolean(),
+    }),
+  })
+  .superRefine((s, ctx) => {
+    const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: 'custom', path, message });
+    const t = s.transactions;
+    // Every page must have every column the transactions use.
+    const cells = Math.min(s.grid.oddPages.length, s.grid.evenPages.length) + 1;
+    const used: [string[], number][] = [
+      [['transactions', 'dateColumn'], t.dateColumn],
+      [['transactions', 'descriptionColumn'], t.descriptionColumn],
+      ...(t.amounts.style === 'split'
+        ? ([
+            [['transactions', 'amounts', 'debitColumn'], t.amounts.debitColumn],
+            [['transactions', 'amounts', 'creditColumn'], t.amounts.creditColumn],
+          ] as [string[], number][])
+        : ([[['transactions', 'amounts', 'column'], t.amounts.column]] as [string[], number][])),
+    ];
+    const seen = new Map<number, string>();
+    for (const [path, c] of used) {
+      if (c >= cells) issue(path, `is past the last column (pages have ${cells})`);
+      else if (seen.has(c)) issue(path, 'is already used for another value');
+      seen.set(c, path.at(-1)!);
+    }
+    if (!s.period && !hasYear(t.dateFormat)) issue(['period'], 'Transaction dates have no year, so the layout needs the statement period to date them');
+    if (t.descriptionAfterAmount && t.rowStyle !== 'everyRow') {
+      issue(['transactions', 'descriptionAfterAmount'], 'Only for statements where every transaction has its own date');
+    }
+    if (t.splitMergedDates && t.dateColumn >= t.descriptionColumn) issue(['transactions', 'splitMergedDates'], 'Needs the date column before the description');
+    if (s.period && withoutYear(s.period.dateFormat) === s.period.dateFormat) issue(['period', 'dateFormat'], 'needs a year (%Y or %y)');
+  });
+
+export const pdfLayoutSpec = specSchema;
+
+export const pdfLayoutInput = z.object({
+  name: z.string().trim().min(1, 'is required').max(LAYOUT_LIMITS.name),
+  description: z.string().trim().max(LAYOUT_LIMITS.description).default(''),
+  spec: specSchema,
+});
+
+interface Row {
+  layout_key: string;
+  name: string;
   description: string;
-  parser: StatementParserKind;
-  settings: StatementFormatSettings;
-  extract(data: Uint8Array, fileName: string): Promise<{ rows: string[][]; warnings: string[] }>;
+  spec: string;
+  updated_at: string;
 }
 
-const LONG_US = '%B %d %Y';
-const SHORT_US = '%b %d %Y';
-
-const money = (n: number) => n.toFixed(2);
-const cmp = (a: PyDate, b: PyDate) => isoDate(a).localeCompare(isoDate(b));
-const round2 = (n: number) => Math.round(n * 100) / 100;
-/** The statement text with commas and dollar signs removed, as tab-separated rows. */
-const tabRows = (text: string) => splitlines(text.replaceAll(',', '').replaceAll('$', '')).map((l) => readCsv(l, '\t')[0] ?? []);
-const reread = (lines: string[][]) => lines.map((cells) => readCsv(cells.join('\t'), '\t')[0] ?? []);
-
-function totalsWarnings(fileName: string, rowCount: number, withdrawals: [number | null, number], deposits: [number | null, number]): string[] {
-  const out: string[] = [];
-  if (rowCount === 0) out.push(`${fileName}: no transactions were found in this statement.`);
-  for (const [label, [expected, found]] of [
-    ['withdrawals', withdrawals],
-    ['deposits', deposits],
-  ] as const) {
-    const total = round2(found);
-    if (expected === null) out.push(`${fileName}: couldn't find the statement's total ${label}; found $${money(total)} in transactions.`);
-    else if (total !== expected) out.push(`${fileName}: the statement lists $${money(expected)} in ${label}, but the transactions found add up to $${money(total)}.`);
+function usage(db: Db): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const r of db.all<{ pdf_layout: string; name: string }>("SELECT pdf_layout, name FROM statement_format WHERE file_type = 'pdf' ORDER BY lower(name)")) {
+    out.set(r.pdf_layout, [...(out.get(r.pdf_layout) ?? []), r.name]);
   }
   return out;
 }
 
-// Amounts are right-aligned, so the withdrawals/deposits stop must clear the left edge of the shortest withdrawal
-// ("2.00"). On odd pages, business statements end that column at x=388 (personal ones at 374), putting short
-// withdrawals as far right as x=371; deposits start at x=425 or later.
-const RBC_BANK_STOPS: TabStops = { oddPages: [80, 300, 400, 500], evenPages: [60, 280, 370, 480], rowSnap: 8 };
-/** "December 31 2024 to January 31 2025" (commas already removed), with or without a leading "From". */
-const RBC_BANK_PERIOD = /([A-Z][a-z]+ \d{1,2} \d{4}) to ([A-Z][a-z]+ \d{1,2} \d{4})/;
+const fromRow = (r: Row, used: Map<string, string[]>): PdfLayout => ({
+  id: r.layout_key,
+  name: r.name,
+  description: r.description,
+  spec: JSON.parse(r.spec) as PdfLayoutSpec,
+  usedBy: used.get(r.layout_key) ?? [],
+  updatedAt: r.updated_at,
+});
 
-/** RBC chequing/savings statements: account number, "From … to …" period, then date / description / withdrawals / deposits / balance. */
-const rbcBankStatement: PdfLayout = {
-  id: 'rbc-bank-statement',
-  label: 'RBC bank account statement',
-  description: 'RBC chequing and savings PDF statements. The account number is read from the statement.',
-  parser: 'bank',
-  settings: {
-    headerRows: 0,
-    columnCount: 5,
-    columns: { account: 0, date: 1, description: 2, cheque: null, debit: 3, credit: 4 },
-    headerNames: null,
-    dateFormats: ['%Y-%m-%d'],
-  },
-  async extract(data, fileName) {
-    const text = await extractTabbedText(data, RBC_BANK_STOPS);
-    const out: string[][] = [];
-    let start: PyDate | null = null;
-    let end: PyDate | null = null;
-    let txDate: PyDate | null = null;
-    let accountNum: string | null = null;
-    let expectedDeposits: number | null = null;
-    let expectedWithdrawals: number | null = null;
-    let deposits = 0;
-    let withdrawals = 0;
-    // A description that wraps puts its amounts on its last line ("e-Transfer - Autodeposit NA LI" over
-    // "C1A2zcvGRGpN  26.00"), so description-only lines are held until the line with the amounts.
-    let pending: string[] = [];
+export function listLayouts(db: Db): PdfLayout[] {
+  const used = usage(db);
+  return db.all<Row>('SELECT * FROM pdf_layout ORDER BY lower(name)').map((r) => fromRow(r, used));
+}
 
-    for (const row of tabRows(text)) {
-      // Anything in the date column (a new day's first transaction, or the table header on a new page) starts afresh.
-      if (row[0]) pending = [];
-      const values = row.filter(Boolean);
-      if (values.length >= 2) {
-        const first = values.slice(0, -1).join('').toLowerCase();
-        const last = values.at(-1)!;
-        if (accountNum === null && first.endsWith('account number:')) accountNum = last;
-        if (expectedDeposits === null && first.startsWith('total deposits ')) expectedDeposits = pyFloat(last.replaceAll('+', ''));
-        if (expectedWithdrawals === null && (first.startsWith('total withdrawals from your account') || first.startsWith('total cheques & debits'))) {
-          expectedWithdrawals = pyFloat(last.replaceAll('-', ''));
-        }
-      }
-      if (start === null || end === null) {
-        // Personal statements say "From December 15 2025 to January 14 2026"; business ones drop the "From" and
-        // print the period in the top-right corner, where other header text can share its row. The tab stops
-        // sometimes split the period mid-word, so try the cells joined both ways.
-        for (const sep of ['', ' ']) {
-          const period = RBC_BANK_PERIOD.exec(values.join(sep));
-          if (period) {
-            start = strptime(period[1], LONG_US);
-            end = strptime(period[2], LONG_US);
-            if (start && end) break;
-          }
-        }
-      }
-      if (start && end && accountNum) {
-        for (const year of [end.year, start.year]) {
-          const dt = strptime(`${row[0] ?? ''} ${year}`, '%d %b %Y');
-          if (!dt) break;
-          if (cmp(start, dt) <= 0 && cmp(dt, end) <= 0) {
-            txDate = dt;
-            break;
-          }
-        }
-      }
-      if (txDate && row.length > 2 && row[1]) {
-        const w = pyFloat(row[2]) ?? 0;
-        const d = row.length > 3 ? (pyFloat(row[3]) ?? 0) : 0;
-        if (w || d) {
-          out.push([accountNum!, isoDate(txDate), [...pending, row[1]].join(' '), ...row.slice(2), ''].slice(0, 5));
-          withdrawals += w;
-          deposits += d;
-          pending = [];
-        } else if (row.slice(2).some(Boolean)) {
-          // A line with a balance but no transaction amount ("Opening Balance") ends any description.
-          pending = [];
-        } else {
-          pending.push(row[1]);
-        }
-      }
+/** The layout with this key, or undefined. */
+export function findLayout(db: Db, key: string): PdfLayout | undefined {
+  const r = db.get<Row>('SELECT * FROM pdf_layout WHERE layout_key = ?', [key]);
+  return r && fromRow(r, usage(db));
+}
+
+export function getLayout(db: Db, key: string): PdfLayout {
+  const layout = findLayout(db, key);
+  if (!layout) throw notFound('PDF layout');
+  return layout;
+}
+
+function assertNameFree(db: Db, name: string, key?: string) {
+  const clash = db.get('SELECT 1 FROM pdf_layout WHERE lower(trim(name)) = lower(?) AND layout_key IS NOT ?', [name, key ?? null]);
+  if (clash) throw conflict(`A PDF layout named "${name}" already exists.`);
+}
+
+/** A new, unused key from the name: "Example Bank Visa" → "example-bank-visa" (then "-2", "-3", …). */
+function newKey(db: Db, name: string): string {
+  const base =
+    name
+      .normalize('NFKD')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, LAYOUT_LIMITS.keyLength - 4)
+      .replace(/-+$/, '') || 'layout';
+  for (let n = 1; ; n++) {
+    const key = n === 1 ? base : `${base}-${n}`;
+    if (!db.get('SELECT 1 FROM pdf_layout WHERE layout_key = ?', [key])) return key;
+  }
+}
+
+export function createLayout(db: Db, input: PdfLayoutInput): PdfLayout {
+  return db.tx(() => {
+    assertNameFree(db, input.name);
+    const key = newKey(db, input.name);
+    db.run('INSERT INTO pdf_layout (layout_key, name, description, spec) VALUES (?, ?, ?, ?)', [key, input.name, input.description, JSON.stringify(input.spec)]);
+    return getLayout(db, key);
+  });
+}
+
+export function updateLayout(db: Db, key: string, input: PdfLayoutInput): PdfLayout {
+  return db.tx(() => {
+    getLayout(db, key);
+    assertNameFree(db, input.name, key);
+    db.run("UPDATE pdf_layout SET name = ?, description = ?, spec = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE layout_key = ?", [
+      input.name,
+      input.description,
+      JSON.stringify(input.spec),
+      key,
+    ]);
+    return getLayout(db, key);
+  });
+}
+
+export function deleteLayout(db: Db, key: string): void {
+  db.tx(() => {
+    const layout = getLayout(db, key);
+    if (layout.usedBy.length) {
+      const names = layout.usedBy.map((n) => `"${n}"`).join(', ');
+      throw conflict(`"${layout.name}" is used by the statement format${layout.usedBy.length > 1 ? 's' : ''} ${names}. Choose another layout for ${layout.usedBy.length > 1 ? 'them' : 'it'} first.`);
     }
-    return { rows: reread(out), warnings: totalsWarnings(fileName, out.length, [expectedWithdrawals, withdrawals], [expectedDeposits, deposits]) };
-  },
-};
+    db.run('DELETE FROM pdf_layout WHERE layout_key = ?', [key]);
+  });
+}
 
-const RBC_VISA_STOPS: TabStops = { oddPages: [88, 124, 300, 370, 500], evenPages: [88, 124, 300, 370, 500], rowSnap: 4 };
-/** "STATEMENT FROM NOV 17 TO DEC 18 2023" (commas already removed); the start may carry its own year. */
-const TX_LEAD = /^([A-Z]{3} \d{1,2}) +([A-Z]{3} \d{1,2}) +(\S.*)$/;
-const PERIOD = /STATE ?MENT FROM ([A-Z]{3} \d{1,2}(?: \d{4})?) TO ([A-Z]{3} \d{1,2} \d{4})/;
-
-/** RBC Visa statements: "STATEMENT FROM … TO …" period, then transaction date / posting date / description / amount. */
-const rbcVisaStatement: PdfLayout = {
-  id: 'rbc-visa-statement',
-  label: 'RBC Visa statement',
-  description: 'RBC personal and business Visa PDF statements. Choose the card account when importing, or set its statement file pattern.',
-  parser: 'card',
-  settings: {
-    headerRows: 0,
-    columnCount: 3,
-    columns: { account: null, date: 0, description: 1, cheque: null, debit: 2, credit: 2 },
-    headerNames: null,
-    dateFormats: ['%Y-%m-%d'],
-  },
-  async extract(data, fileName) {
-    const text = await extractTabbedText(data, RBC_VISA_STOPS);
-    const out: string[][] = [];
-    const warnings: string[] = [];
-    let start: PyDate | null = null;
-    let end: PyDate | null = null;
-    let txDate: PyDate | null = null;
-    let description: string | null = null;
-    let expectedDeposits: number | null = null;
-    let expectedWithdrawals: number | null = null;
-    let deposits = 0;
-    let withdrawals = 0;
-
-    for (const row of tabRows(text)) {
-      // The dates and description are sometimes one text run (often the bold payment line), landing in one cell:
-      // "MAR 18 MAR 19 PAYMENT - THANK YOU" in the first, or "MAR 02 DOLLARAMA …" in the second. Split them back out.
-      const merged = TX_LEAD.exec(row.slice(0, 3).filter(Boolean).join(' '));
-      if (merged) row.splice(0, 3, merged[1], merged[2], merged[3]);
-      const values = row.filter(Boolean);
-      if (values.length >= 2) {
-        const label = values.at(-2)!;
-        const value = values.at(-1)!;
-        if (expectedDeposits === null && label.startsWith('Payments & credits')) expectedDeposits = pyFloat(value.replaceAll('-', ''));
-        if (expectedWithdrawals === null) {
-          if (label.startsWith('Purchases & debits')) expectedWithdrawals = pyFloat(value);
-        } else if (['Cash advances', 'Interest', 'Fees'].includes(label.trim())) {
-          const extra = pyFloat(value);
-          if (extra === null) warnings.push(`${fileName}: couldn't read the statement's ${label.trim().toLowerCase()} total ("${value.trim()}").`);
-          else expectedWithdrawals = round2(expectedWithdrawals + extra);
-        }
-      }
-      if (start === null) {
-        // The period may be one cell or split across several, and text from the side panel can share its row.
-        const period = PERIOD.exec(values.join(' ').replace(/\s+/g, ' '));
-        if (period) {
-          const [, from, to] = period;
-          end = strptime(to, SHORT_US);
-          if (from.length < 7 && end) {
-            // "DEC 15 TO JAN 14, 2026": the start has no year, and may be in the previous one.
-            start = strptime(`${from} ${end.year}`, SHORT_US);
-            if (start && cmp(start, end) > 0) start = strptime(`${from} ${end.year - 1}`, SHORT_US);
-          } else {
-            start = strptime(from, SHORT_US);
-          }
-          // The period line's "JAN 15" cell would otherwise read as a posting date.
-          continue;
-        }
-      }
-      let dated = false;
-      if (start && end && row.length > 3) {
-        for (const year of [end.year, start.year]) {
-          const dt = strptime(`${row[1]} ${year}`, SHORT_US);
-          if (!dt) break;
-          if (cmp(start, dt) <= 0 && cmp(dt, end) <= 0) {
-            txDate = dt;
-            description = row[2];
-            dated = true;
-            break;
-          }
-        }
-      }
-      if (txDate && description && row.length >= 4) {
-        // A description that wraps before its amount continues on the following lines; join them up to the amount.
-        // (Lines after the amount, such as the reference number, aren't part of it: the transaction ends there.)
-        if (!dated && row[2]) description += ` ${row[2]}`;
-        const amount = pyFloat(row[3]) ?? 0;
-        if (amount) {
-          out.push([isoDate(txDate), description, row[3]]);
-          txDate = null;
-          description = null;
-          if (amount > 0) withdrawals += amount;
-          else deposits -= amount;
-        }
-      }
-    }
-    warnings.push(...totalsWarnings(fileName, out.length, [expectedWithdrawals, withdrawals], [expectedDeposits, deposits]));
-    return { rows: reread(out), warnings };
-  },
-};
-
-export const PDF_LAYOUTS: Record<PdfLayoutId, PdfLayout> = {
-  'rbc-bank-statement': rbcBankStatement,
-  'rbc-visa-statement': rbcVisaStatement,
-};
-
-export const PDF_LAYOUT_IDS = Object.keys(PDF_LAYOUTS) as [PdfLayoutId, ...PdfLayoutId[]];
+/** Statement formats may only name an existing layout. */
+export function assertLayoutExists(db: Db, key: string | null): void {
+  if (key !== null && !db.get('SELECT 1 FROM pdf_layout WHERE layout_key = ?', [key])) {
+    throw badRequest('Choose a PDF layout', [{ path: ['pdfLayout'], message: 'is not a PDF layout' }]);
+  }
+}

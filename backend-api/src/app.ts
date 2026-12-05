@@ -16,6 +16,7 @@ import { paymentRoutes } from './routes/payments';
 import { transactionRoutes } from './routes/transactions';
 import { ruleRoutes } from './routes/rules';
 import { importRoutes } from './routes/imports';
+import { pdfLayoutRoutes } from './routes/pdf-layouts';
 import { statementFormatRoutes } from './routes/statement-formats';
 import { reportRoutes } from './routes/reports';
 
@@ -85,7 +86,7 @@ export async function createApp(config: Config, opts: AppOptions = {}): Promise<
   };
 
   const deps = { db, config, auth, version: VERSION };
-  for (const mod of [authRoutes, accountRoutes, payeeRoutes, paymentRoutes, transactionRoutes, ruleRoutes, importRoutes, statementFormatRoutes, reportRoutes]) {
+  for (const mod of [authRoutes, accountRoutes, payeeRoutes, paymentRoutes, transactionRoutes, ruleRoutes, importRoutes, statementFormatRoutes, pdfLayoutRoutes, reportRoutes]) {
     mod(router, deps);
   }
   router.get(

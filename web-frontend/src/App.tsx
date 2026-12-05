@@ -27,6 +27,8 @@ import DepositsPage from './pages/DepositsPage';
 import RulesPage from './pages/RulesPage';
 import ImportPage from './pages/ImportPage';
 import StatementFormatsPage from './pages/StatementFormatsPage';
+import PdfLayoutEditorPage from './pages/PdfLayoutEditorPage';
+import PdfLayoutsPage from './pages/PdfLayoutsPage';
 import HuquqReportPage from './pages/HuquqReportPage';
 import CorporateReportPage from './pages/CorporateReportPage';
 import PaymentTotalsPage from './pages/PaymentTotalsPage';
@@ -41,7 +43,7 @@ function link(text: string, href: string, icon: IconProps.Name): SideNavigationP
 /** Links only shown to administrators. */
 const ADMIN_ONLY = ['/admin/users', '/admin/audit'];
 /** Links hidden from users who can't change data. */
-const EDIT_ONLY = ['/import', '/statement-formats'];
+const EDIT_ONLY = ['/import', '/statement-formats', '/pdf-layouts'];
 
 const NAV_ITEMS: SideNavigationProps.Item[] = [
   link('Dashboard', '/', 'grid-view'),
@@ -78,6 +80,7 @@ const NAV_ITEMS: SideNavigationProps.Item[] = [
     items: [
       link('Accounts', '/accounts', 'folder'),
       link('Statement formats', '/statement-formats', 'settings'),
+      link('PDF Layouts', '/pdf-layouts', 'file'),
       link('Users', '/admin/users', 'group'),
       link('Audit log', '/admin/audit', 'history'),
     ],
@@ -92,6 +95,7 @@ const TITLES: Record<string, string> = {
   '/rules': 'Categorization rules',
   '/import': 'Import statements',
   '/statement-formats': 'Statement formats',
+  '/pdf-layouts': 'PDF layouts',
   '/reports/huquq': "Huqúqu'lláh",
   '/reports/corporate': 'Corporate export',
   '/reports/payment-totals': 'Payment totals',
@@ -109,6 +113,7 @@ const CONTENT_TYPE: Record<string, 'table' | 'default' | 'dashboard'> = {
   '/deposits': 'table',
   '/rules': 'table',
   '/statement-formats': 'table',
+  '/pdf-layouts': 'table',
   '/accounts': 'table',
   '/admin/users': 'table',
   '/admin/audit': 'table',
@@ -211,7 +216,9 @@ function SignedInShell({ dark, setDark }: ShellProps) {
     navigate(e.detail.href);
   };
 
-  const title = TITLES[location.pathname];
+  // The layout editor's pages sit under PDF layouts in the breadcrumbs and the navigation.
+  const layoutEditor = /^\/pdf-layouts\/.+/.test(location.pathname);
+  const title = layoutEditor ? (location.pathname === '/pdf-layouts/new' ? 'Create layout' : 'Edit layout') : TITLES[location.pathname];
   const topNav = document.getElementById('top-nav');
 
   return (
@@ -271,7 +278,7 @@ function SignedInShell({ dark, setDark }: ShellProps) {
           <SideNavigation
             header={{ href: '/', text: 'Parsimony' }}
             items={navItems(canEdit, isAdmin)}
-            activeHref={location.pathname}
+            activeHref={layoutEditor ? '/pdf-layouts' : location.pathname}
             onFollow={follow}
           />
         }
@@ -281,6 +288,7 @@ function SignedInShell({ dark, setDark }: ShellProps) {
             <BreadcrumbGroup
               items={[
                 { text: 'Parsimony', href: '/' },
+                ...(layoutEditor ? [{ text: TITLES['/pdf-layouts'], href: '/pdf-layouts' }] : []),
                 { text: title, href: location.pathname },
               ]}
               onFollow={follow}
@@ -299,6 +307,9 @@ function SignedInShell({ dark, setDark }: ShellProps) {
             <Route path="/rules" element={<RulesPage />} />
             <Route path="/import" element={<ImportPage />} />
             <Route path="/statement-formats" element={<StatementFormatsPage />} />
+            <Route path="/pdf-layouts" element={<PdfLayoutsPage />} />
+            {canEdit && <Route path="/pdf-layouts/new" element={<PdfLayoutEditorPage />} />}
+            {canEdit && <Route path="/pdf-layouts/:id" element={<PdfLayoutEditorPage />} />}
             <Route path="/reports/huquq" element={<HuquqReportPage />} />
             <Route path="/reports/corporate" element={<CorporateReportPage />} />
             <Route path="/reports/payment-totals" element={<PaymentTotalsPage />} />
