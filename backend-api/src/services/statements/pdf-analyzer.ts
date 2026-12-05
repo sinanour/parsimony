@@ -44,7 +44,6 @@ const DATE_FORMATS = [
   '%d %b %Y',
   '%B %d %Y',
   '%d %B %Y',
-  // Two-digit years ("06 NOV 26").
   '%d %b %y',
   '%b %d %y',
   '%d-%b-%y',
@@ -177,7 +176,7 @@ interface Columns {
   lineGaps: number[];
   /**
    * Description-only lines after a dated line that already had its amount, before the next date: worded
-   * ones ("Amazon Development Centre") continue the description; others are usually reference numbers.
+   * ones continue the description; others are usually reference numbers.
    */
   trailing: { worded: number; other: number; transactions: number };
 }
