@@ -6,6 +6,7 @@ import CloudscapeBadge, { type BadgeProps } from '@cloudscape-design/components/
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import DateRangePicker, { type DateRangePickerProps } from '@cloudscape-design/components/date-range-picker';
+// eslint-disable-next-line no-restricted-imports -- the app-wide RouterLink wrapper below is the one sanctioned use.
 import Link, { type LinkProps } from '@cloudscape-design/components/link';
 import Modal from '@cloudscape-design/components/modal';
 import Multiselect, { type MultiselectProps } from '@cloudscape-design/components/multiselect';
@@ -30,12 +31,18 @@ export function Badge({ children, ...rest }: BadgeProps) {
   );
 }
 
-/** Cloudscape link that navigates client-side. */
-export function RouterLink({ href, children, ...rest }: Omit<LinkProps, 'onFollow'> & { href: string; children: ReactNode }) {
+/**
+ * Cloudscape link that navigates client-side. Defaults to the primary (always underlined)
+ * variant: Cloudscape's default variant shows its underline only on hover, except inside
+ * tables, so links would otherwise look different depending on where they sit. Use this
+ * instead of importing Cloudscape's Link directly (enforced by ESLint).
+ */
+export function RouterLink({ href, children, variant = 'primary', ...rest }: Omit<LinkProps, 'onFollow'> & { href: string; children: ReactNode }) {
   const navigate = useNavigate();
   return (
     <Link
       {...rest}
+      variant={variant}
       href={href}
       onFollow={(e) => {
         e.preventDefault();

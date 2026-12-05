@@ -19,6 +19,10 @@ export default tseslint.config(
               name: '@cloudscape-design/components/badge',
               message: "Import { Badge } from 'components/common' instead: it keeps badge labels from wrapping mid-word.",
             },
+            {
+              name: '@cloudscape-design/components/link',
+              message: "Import { RouterLink } from 'components/common' instead: it navigates client-side and keeps link styling consistent.",
+            },
           ],
         },
       ],

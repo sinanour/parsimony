@@ -28,7 +28,7 @@ export default function DashboardPage() {
   const d = dash.data;
 
   const countLink = (n: number | undefined, href: string) =>
-    n === undefined ? '—' : n === 0 ? <StatusIndicator type="success">0</StatusIndicator> : <RouterLink href={href} variant="primary" fontSize="display-l">{n.toLocaleString()}</RouterLink>;
+    n === undefined ? '—' : n === 0 ? <StatusIndicator type="success">0</StatusIndicator> : <RouterLink href={href} fontSize="display-l">{n.toLocaleString()}</RouterLink>;
 
   return (
     <ContentLayout header={<Header variant="h1">Dashboard</Header>}>
