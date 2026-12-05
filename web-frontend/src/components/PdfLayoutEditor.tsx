@@ -704,8 +704,9 @@ export function PdfLayoutEditor({ initial, editingId, startWith, onCancel, onSav
     }
   };
 
-  const columnInput = (path: string, label: string, value: string, onChange: (v: string) => void, description?: string) => (
-    <FormField label={label} description={description} errorText={err(path)}>
+  // Fields laid out side by side keep their help text below the input, so the inputs of one row line up.
+  const columnInput = (path: string, label: string, value: string, onChange: (v: string) => void, help?: string) => (
+    <FormField label={label} constraintText={help} errorText={err(path)}>
       <Input type="number" inputMode="numeric" value={value} onChange={(e) => onChange(e.detail.value)} placeholder="Column number" />
     </FormField>
   );
@@ -924,7 +925,7 @@ export function PdfLayoutEditor({ initial, editingId, startWith, onCancel, onSav
                 <Input value={d.description} onChange={(e) => set({ description: e.detail.value })} nativeInputAttributes={{ maxLength: PDF_LAYOUT_LIMITS.description }} />
               </FormField>
             </ColumnLayout>
-            <FormField label="Statement kind">
+            <FormField label="Statement kind" stretch>
               <Tiles
                 value={d.kind}
                 onChange={(e) => set({ kind: e.detail.value as StatementParserKind })}
@@ -972,13 +973,12 @@ export function PdfLayoutEditor({ initial, editingId, startWith, onCancel, onSav
               Even pages use the same boundaries
             </Toggle>
             <ColumnLayout columns={2}>
-              <FormField label="Row band height" description="Lines whose bottoms fall in the same band of this many points form one row." errorText={err('spec.grid.rowSnap')}>
+              <FormField label="Row band height" constraintText="Lines whose bottoms fall in the same band of this many points form one row." errorText={err('spec.grid.rowSnap')}>
                 <Input type="number" inputMode="decimal" value={d.rowSnap} onChange={(e) => set({ rowSnap: e.detail.value })} />
               </FormField>
               <FormField
                 label="Characters to remove"
-                description="Removed from the text before it is read, e.g. thousands separators and currency signs."
-                constraintText="Optional"
+                constraintText="Optional. Removed from the text before it is read, e.g. thousands separators and currency signs."
                 errorText={err('spec.stripCharacters')}
               >
                 <Input value={d.stripCharacters} onChange={(e) => set({ stripCharacters: e.detail.value })} placeholder=",$" nativeInputAttributes={{ maxLength: 20 }} />
@@ -1020,7 +1020,7 @@ export function PdfLayoutEditor({ initial, editingId, startWith, onCancel, onSav
                 </FormField>
                 <FormField
                   label="Date format"
-                  description="With the year. The start date may leave it out."
+                  constraintText="With the year. The start date may leave it out."
                   errorText={err('spec.period.dateFormat')}
                 >
                   <Input value={d.periodDateFormat} onChange={(e) => set({ periodDateFormat: e.detail.value })} placeholder="e.g. %B %d %Y" nativeInputAttributes={{ maxLength: 100 }} />
@@ -1036,7 +1036,7 @@ export function PdfLayoutEditor({ initial, editingId, startWith, onCancel, onSav
               {columnInput('spec.transactions.dateColumn', 'Date column', d.dateColumn, (v) => set({ dateColumn: v }))}
               <FormField
                 label="Date format"
-                description="%d day, %b month name (Jan), %B full month name, %m month number, %Y year. Without a year, dates take the statement period's year."
+                constraintText="%d day, %b month name (Jan), %B full month name, %m month number, %Y year. Without a year, dates take the statement period's year."
                 errorText={err('spec.transactions.dateFormat')}
               >
                 <Input value={d.dateFormat} onChange={(e) => set({ dateFormat: e.detail.value })} placeholder="e.g. %b %d" nativeInputAttributes={{ maxLength: 100 }} />
@@ -1073,7 +1073,7 @@ export function PdfLayoutEditor({ initial, editingId, startWith, onCancel, onSav
                 </FormField>
               </ColumnLayout>
             )}
-            <FormField label="Rows">
+            <FormField label="Rows" stretch>
               <Tiles
                 value={d.rowStyle}
                 onChange={(e) => set({ rowStyle: e.detail.value as Draft['rowStyle'] })}
