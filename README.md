@@ -5,10 +5,15 @@ bills and payments, statement imports, expense and deposit categorization, auto-
 and reports. Data stays in one SQLite file on your machine or server. Several people can share the
 books with different roles, over HTTPS.
 
+![The Parsimony dashboard: uncategorized expenses, unreviewed deposits, bills due and the Huqúqu'lláh payment estimate](docs/screenshots/dashboard.png)
+
 * **Accounts & bills**: accounts with their card numbers, payees with billing frequency, payment
   history, and what's due next.
 * **Transactions**: fast, filterable lists of expenses and deposits with inline and bulk editing.
 * **Statement import**: upload CSV/PDF statements, preview with duplicate detection, then commit.
+* **Statement formats & PDF layouts**: teach Parsimony a new bank's statements from the browser. Map
+  CSV columns, or have a PDF layout inferred from a few sample statements, then check and adjust it
+  against those samples before saving. No code changes are needed.
 * **Rules**: "description contains X → category Y", with a dry run before applying.
 * **Reports**: monthly spending, payment totals, statement coverage, a business-account export for your
   accountant, and a Huqúqu'lláh calculation.
@@ -25,8 +30,28 @@ backend-api/    API server, SQLite migrations, auth, statement parsers, tests
 web-frontend/   React single-page app
 deployment/     Dockerfiles, nginx, Compose (+ Caddy), a CLI that deploys over SSH, and Fly.io Sprite scripts
 shared/         API types used by both sides
-docs/           Specification and design
+docs/           Specification, design and README screenshots
 ```
+
+## A quick tour
+
+**Transactions.** Expenses and deposits are filterable by text, scope (personal / corporate), account,
+category and date. A category, exemption or comment can be edited in place, and several rows at once
+with **Actions**.
+
+![The expenses list with filters, categories, exemptions and uncategorized rows flagged](docs/screenshots/expenses.png)
+
+**Importing statements.** Drop in CSV or PDF statements, and each file is read with the statement
+format its name matches. The preview shows what will be added, flags records that already exist, and
+warns when something doesn't add up. Nothing is written until you confirm.
+
+![Import preview of a PDF statement, with totals, the date range and a duplicate-check warning](docs/screenshots/import-preview.png)
+
+**Reports.** Monthly spending, payment totals per year and payee, statement coverage per account, a
+business-account export for your accountant, and the Huqúqu'lláh report with its payment estimate,
+charts, and income and expense breakdowns.
+
+![The Huqúqu'lláh report: period, payment estimate, and income and expense charts](docs/screenshots/huquq-report.png)
 
 ## Run it on your computer
 
@@ -103,7 +128,7 @@ Settings come from environment variables. For local runs, put them in `.env` at 
 | `JWT_SECRET` | generated | ≥ 32 characters; otherwise generated into `DATA_DIR/jwt-secret` |
 | `ACCESS_TOKEN_TTL` / `REFRESH_TOKEN_TTL` | `15m` / `7d` | |
 | `SMTP_*`, `PUBLIC_URL` | — | Enables "Forgot password?" (both are required). `PUBLIC_URL` is also always accepted as the app's own origin by the cross-site check |
-| `HEAVY_RATE_LIMIT_PER_MINUTE` | `30` | Per user: statement parse/commit, rule runs and dry runs, statement-format saves |
+| `HEAVY_RATE_LIMIT_PER_MINUTE` | `30` | Per user: statement parse/commit, rule runs and dry runs, statement-format and PDF-layout saves, PDF-layout analysis and tests |
 | `IMPORT_MAX_RECORDS` | `10000` | Most records one statement parse or import commit may hold |
 | `RULES_MAX_PER_SCOPE` | `2000` | Most categorization rules per scope (personal / business) |
 | `BACKUP_KEEP` | `10` | Backups kept in `DATA_DIR/backups` |
@@ -132,17 +157,68 @@ npm run users -- --target you@your-server -- reset-password --email you@example.
 
 ## Statement imports
 
-The statement format is chosen from the uploaded file's name, using the formats under **Transactions →
-Statement formats**. Built in: RBC (Visa and bank, CSV and PDF), CIBC, BMO, American Express, Citi,
-Capital One and Coast Capital. To add a bank that exports CSV, create a format there: give it a file-name
-pattern, say whether it's a credit card or bank account export, and map the columns (by position or by
-header title). A sample file can be previewed in the editor to find the column numbers. PDF formats use
-one of the built-in PDF layouts; supporting another bank's PDF statements needs a new layout in
-[`pdf-layouts.ts`](backend-api/src/services/statements/pdf-layouts.ts).
+The statement format is chosen from the uploaded file's name, using the formats under **Administration
+→ Statement formats** (when several patterns match, the longest wins). Built in: RBC (Visa and bank,
+CSV and PDF), CIBC, BMO, American Express, Citi, Capital One and Coast Capital. Built-in formats can
+be edited like any other.
+
+* **CSV statements**: create a format, give it a file-name pattern, say whether it's a credit card or
+  bank account export, and map the columns (by position or by header title). A sample file can be
+  previewed in the editor to find the column numbers.
+* **PDF statements**: create a format with a file-name pattern and choose the **PDF layout** that
+  reads it. Several formats can share one layout, e.g. personal and business cards from the same bank.
 
 Many credit-card exports contain no account number. For those, either pick the account when
 importing, or set **Statement file name contains** on the account (e.g. `rbc personal visa`). Uploads
-whose name contains that text then go to that account.
+whose name contains that text then go to that account. Bank statements are matched to an account by
+the account number read from the statement.
+
+### PDF layouts
+
+A PDF layout describes how one family of PDF statements is read. Layouts are stored as data in
+the database and run by one generic PDF engine, so supporting a new bank's PDFs needs no code. Editors
+and administrators manage them under **Administration → PDF Layouts**. Layouts for RBC bank account and
+RBC Visa statements are built in.
+
+![The PDF layouts list, with the statement kind and transaction columns of each layout](docs/screenshots/pdf-layouts.png)
+
+**Create a layout from sample statements.** Choose **Create layout → From sample PDFs** and upload up
+to 5 statements of the same kind (several months from the same account work best). Parsimony works
+out whether they are bank or credit-card statements, the column boundaries on odd and even pages,
+the date format, which columns hold the description, debits and credits (or one signed amount), how
+rows are grouped, the statement period, and the account number and totals. A total is only proposed
+when it matches the sum of the transactions found in every sample. Samples are read in memory and
+never stored.
+
+![Starting a new PDF layout from two sample statements](docs/screenshots/pdf-layout-start.png)
+
+**Check and adjust it.** The result opens in the editor with notes on anything that couldn't be
+inferred. Every part of the layout can be changed there:
+
+* **Basics**: name, description, and statement kind. On a *bank account* layout, money in becomes a
+  deposit. On a *credit card* layout, credits are refunds and card payments are skipped.
+* **Page grid**: column boundaries in points (separately for odd and even pages if the margins
+  alternate), the row band height, and characters to strip (such as `,` and `$`).
+* **Statement period**: the text before the dates, the word between them, and their date format.
+  This is needed when transaction dates have no year.
+* **Transactions**: the date column and format, the description column, the amount columns, and the
+  row style: either *every transaction has its own date*, or *a date starts a day's transactions*.
+* **Statement fields**: label rules that read the account number and the total debits and credits.
+
+![The inferred layout in the editor: basics and page grid](docs/screenshots/pdf-layout-inferred.png)
+
+**Test before saving.** **Run test** runs the unsaved layout against the samples. For each one you see
+the statement period, the fields that were read, the transactions it yields, and any warnings (for
+example, transactions that don't add up to a statement total). The **text grid** shows the
+statement's text cut into numbered columns by the page grid. Dragging a column's right edge moves
+that boundary, and the test runs again.
+
+![Test results for a sample: the statement period, fields, parsed transactions and the text grid](docs/screenshots/pdf-layout-test.png)
+
+After saving, create a PDF statement format that uses the layout, or choose **Create PDF layout**
+from the layout picker in the statement format dialog. That opens the editor and returns to the
+dialog with the new layout selected. Editing a layout changes how every format that uses it reads
+statements from then on. A layout that is still used by a format can't be deleted.
 
 ## Tests
 
