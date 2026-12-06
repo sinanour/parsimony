@@ -17,7 +17,7 @@ import TextFilter from '@cloudscape-design/components/text-filter';
 import Toggle from '@cloudscape-design/components/toggle';
 import { TEXT_LIMITS, type Account, type AccountInput } from '../../../shared/types';
 import { api } from '../api/client';
-import { Badge, ConfirmModal, EmptyState } from '../components/common';
+import { Badge, ConfirmModal, EditLink, EmptyState } from '../components/common';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
@@ -233,7 +233,7 @@ export default function AccountsPage() {
         }
         empty={<EmptyState title="No accounts" action={canEdit && <Button onClick={() => setEditing(null)}>Create account</Button>} />}
         columnDefinitions={[
-          { id: 'name', header: 'Name', cell: (a) => a.name, isRowHeader: true, width: 320 },
+          { id: 'name', header: 'Name', cell: (a) => (canEdit ? <EditLink onClick={() => setEditing(a)}>{a.name}</EditLink> : a.name), isRowHeader: true, width: 320 },
           {
             id: 'type',
             header: 'Type',

@@ -26,7 +26,8 @@ export function RangeEditor({ value, onSave }: { value: DateRange | undefined; o
   const invalid = !start || !end || start >= end;
 
   return (
-    <SpaceBetween direction="horizontal" size="s" alignItems="end">
+    // Top-aligned, so an error below the end date doesn't shift the other controls; the button's blank label keeps it level with the inputs.
+    <SpaceBetween direction="horizontal" size="s" alignItems="start">
       <FormField label="Start date">
         <DatePicker value={start} readOnly={!canEdit} onChange={(e) => setStart(e.detail.value)} placeholder="YYYY/MM/DD" />
       </FormField>
@@ -34,6 +35,7 @@ export function RangeEditor({ value, onSave }: { value: DateRange | undefined; o
         <DatePicker value={end} readOnly={!canEdit} onChange={(e) => setEnd(e.detail.value)} placeholder="YYYY/MM/DD" />
       </FormField>
       {canEdit && (
+      <FormField label={'\u00a0'}>
       <Button
         disabled={!dirty || invalid}
         loading={saving}
@@ -50,6 +52,7 @@ export function RangeEditor({ value, onSave }: { value: DateRange | undefined; o
       >
         Apply
       </Button>
+      </FormField>
       )}
     </SpaceBetween>
   );

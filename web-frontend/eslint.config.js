@@ -21,7 +21,7 @@ export default tseslint.config(
             },
             {
               name: '@cloudscape-design/components/link',
-              message: "Import { RouterLink } from 'components/common' instead: it navigates client-side and keeps link styling consistent.",
+              message: "Import { RouterLink } or { EditLink } from 'components/common' instead: they navigate client-side or run an action, and keep link styling consistent.",
             },
           ],
         },

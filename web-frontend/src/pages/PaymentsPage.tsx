@@ -13,7 +13,7 @@ import Tabs from '@cloudscape-design/components/tabs';
 import TextFilter from '@cloudscape-design/components/text-filter';
 import { TEXT_LIMITS, type Payment, type UpcomingPayment } from '../../../shared/types';
 import { api } from '../api/client';
-import { AccountSelect, ConfirmModal, DateRangeFilter, EmptyState, type IsoRange } from '../components/common';
+import { AccountSelect, ConfirmModal, DateRangeFilter, EditLink, EmptyState, type IsoRange } from '../components/common';
 import { DueStatus } from '../components/DueStatus';
 import { ResponsiveButton } from '../components/ResponsiveButton';
 import PaymentModal from '../components/PaymentModal';
@@ -201,7 +201,7 @@ function HistoryTab({ version, onEdit, onDelete }: { version: number; onEdit: (p
       empty={<EmptyState title="No payments" subtitle="No payments match these filters." />}
       columnDefinitions={[
         { id: 'date', header: 'Date', cell: (p) => p.transactionDate, sortingField: 'transactionDate' },
-        { id: 'payee', header: 'Payee', cell: (p) => p.payeeName, sortingField: 'payeeName', isRowHeader: true },
+        { id: 'payee', header: 'Payee', cell: (p) => (canEdit ? <EditLink onClick={() => onEdit(p)}>{p.payeeName}</EditLink> : p.payeeName), sortingField: 'payeeName', isRowHeader: true },
         { id: 'amount', header: 'Amount', cell: (p) => <Box textAlign="right">{formatMoney(p.amount)}</Box>, sortingField: 'amount' },
         { id: 'confirmation', header: 'Confirmation #', cell: (p) => p.confirmation ?? '—' },
         { id: 'from', header: 'Paid from', cell: (p) => p.payerAccountName, sortingField: 'payerAccountName' },

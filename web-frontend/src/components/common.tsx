@@ -6,7 +6,7 @@ import CloudscapeBadge, { type BadgeProps } from '@cloudscape-design/components/
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import DateRangePicker, { type DateRangePickerProps } from '@cloudscape-design/components/date-range-picker';
-// eslint-disable-next-line no-restricted-imports -- the app-wide RouterLink wrapper below is the one sanctioned use.
+// eslint-disable-next-line no-restricted-imports -- the app-wide RouterLink and EditLink wrappers below are the sanctioned uses.
 import Link, { type LinkProps } from '@cloudscape-design/components/link';
 import Modal from '@cloudscape-design/components/modal';
 import Multiselect, { type MultiselectProps } from '@cloudscape-design/components/multiselect';
@@ -47,6 +47,28 @@ export function RouterLink({ href, children, variant = 'primary', ...rest }: Omi
       onFollow={(e) => {
         e.preventDefault();
         navigate(href);
+      }}
+    >
+      {children}
+    </Link>
+  );
+}
+
+/**
+ * Link styled like RouterLink that runs an action instead of navigating. Tables use it on each
+ * row's name to open that row's edit dialog, as the PDF layouts table links each layout to its editor.
+ * The placeholder href matters: without one, Cloudscape styles the link as a button (bold, no
+ * underline), so it would look unlike every other link.
+ */
+export function EditLink({ onClick, children, ariaLabel }: { onClick: () => void; children: ReactNode; ariaLabel?: string }) {
+  return (
+    <Link
+      variant="primary"
+      href="#"
+      ariaLabel={ariaLabel}
+      onFollow={(e) => {
+        e.preventDefault();
+        onClick();
       }}
     >
       {children}

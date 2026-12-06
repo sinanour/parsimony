@@ -15,7 +15,7 @@ import Table, { type TableProps } from '@cloudscape-design/components/table';
 import TextFilter from '@cloudscape-design/components/text-filter';
 import { TEXT_LIMITS, type Rule, type RuleInput, type RuleMatch, type RulePreview, type RuleRunResponse } from '../../../shared/types';
 import { api } from '../api/client';
-import { CategoryInput, ConfirmModal, EmptyState, ScopeControl } from '../components/common';
+import { CategoryInput, ConfirmModal, EditLink, EmptyState, ScopeControl } from '../components/common';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
@@ -204,7 +204,7 @@ function RuleModal({
               <FormField label="Category" errorText={submitted ? errors.category : undefined}>
                 <CategoryInput value={d.category} onChange={(category) => setD({ ...d, category })} scope={scope} />
               </FormField>
-              <FormField label="Exemption" description={EXEMPTION_HELP} errorText={submitted ? errors.exemption : undefined}>
+              <FormField label="Exemption" constraintText={EXEMPTION_HELP} errorText={submitted ? errors.exemption : undefined}>
                 <Input value={d.exemption} onChange={(e) => setD({ ...d, exemption: e.detail.value })} inputMode="decimal" />
               </FormField>
             </ColumnLayout>
@@ -382,7 +382,7 @@ export default function RulesPage() {
         empty={<EmptyState title="No rules" action={canEdit && <Button onClick={() => setEditing({ rule: null })}>Create rule</Button>} />}
         columnDefinitions={[
           { id: 'idx', header: '#', cell: (r) => r.ruleIdx, sortingField: 'ruleIdx', width: 80 },
-          { id: 'filter', header: 'Description filter', cell: (r) => r.descriptionFilter, sortingField: 'descriptionFilter', isRowHeader: true, width: 260 },
+          { id: 'filter', header: 'Description filter', cell: (r) => (canEdit ? <EditLink onClick={() => setEditing({ rule: r })}>{r.descriptionFilter}</EditLink> : r.descriptionFilter), sortingField: 'descriptionFilter', isRowHeader: true, width: 260 },
           { id: 'amount', header: 'Amount', cell: (r) => describeAmountRange(r.minimumAmount, r.maximumAmount) },
           { id: 'category', header: 'Category', cell: (r) => r.category ?? '—', sortingField: 'category' },
           { id: 'exemption', header: 'Exemption', cell: (r) => formatExemption(r.exemption), sortingField: 'exemption' },

@@ -23,7 +23,7 @@ import Tiles from '@cloudscape-design/components/tiles';
 import Toggle from '@cloudscape-design/components/toggle';
 import type { PdfLayout, PdfLayoutId, StatementColumns, StatementFormat, StatementFormatInput, StatementParserKind } from '../../../shared/types';
 import { ApiError, api } from '../api/client';
-import { ConfirmModal, EmptyState, RouterLink } from '../components/common';
+import { ConfirmModal, EditLink, EmptyState, RouterLink } from '../components/common';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
@@ -303,13 +303,15 @@ function FormatModal({
     const f = COLUMN_FIELDS[k];
     const required = k === 'date' || k === 'description' || (k === 'account' && d.parser === 'bank');
     const description = d.parser === 'bank' ? f.bank : f.card;
-    const constraint = required ? undefined : k === 'debit' || k === 'credit' ? 'Amount or credit is required' : 'Optional';
+    const requirement = required ? undefined : k === 'debit' || k === 'credit' ? 'Amount or credit is required' : 'Optional';
+    // These fields sit side by side, so all of their help goes below the input to keep the inputs of a row aligned.
+    const help = [requirement && !description?.startsWith(requirement) ? `${requirement}.` : undefined, description].filter(Boolean).join(' ') || undefined;
     return d.byHeader ? (
-      <FormField key={k} label={f.label} description={description} constraintText={constraint} errorText={err(`settings.headerNames.${k}`)}>
+      <FormField key={k} label={f.label} constraintText={help} errorText={err(`settings.headerNames.${k}`)}>
         <Input value={d.headerNames[k]} onChange={(e) => set({ headerNames: { ...d.headerNames, [k]: e.detail.value } })} placeholder="Column title" />
       </FormField>
     ) : (
-      <FormField key={k} label={f.label} description={description} constraintText={constraint} errorText={err(`settings.columns.${k}`)}>
+      <FormField key={k} label={f.label} constraintText={help} errorText={err(`settings.columns.${k}`)}>
         <Input type="number" inputMode="numeric" value={d.columns[k]} onChange={(e) => set({ columns: { ...d.columns, [k]: e.detail.value } })} placeholder="Column number" />
       </FormField>
     );
@@ -343,7 +345,7 @@ function FormatModal({
               </FormField>
               <FormField
                 label="File name contains"
-                description="Case-insensitive. When several formats match a file, the longest pattern wins."
+                constraintText="Case-insensitive. When several formats match a file, the longest pattern wins."
                 errorText={err('fileNamePattern')}
               >
                 <Input value={d.fileNamePattern} onChange={(e) => set({ fileNamePattern: e.detail.value })} placeholder="e.g. example visa" />
@@ -388,7 +390,7 @@ function FormatModal({
               </FormField>
             ) : (
               <>
-                <FormField label="Statement kind">
+                <FormField label="Statement kind" stretch>
                   <Tiles
                     value={d.parser}
                     onChange={(e) => set({ parser: e.detail.value as StatementParserKind })}
@@ -408,7 +410,7 @@ function FormatModal({
                   />
                 </FormField>
                 <ColumnLayout columns={3}>
-                  <FormField label="Rows to skip" description="Title or notes above the data." errorText={err('settings.headerRows')}>
+                  <FormField label="Rows to skip" constraintText="Title or notes above the data." errorText={err('settings.headerRows')}>
                     <Input type="number" inputMode="numeric" value={d.headerRows} onChange={(e) => set({ headerRows: e.detail.value })} />
                   </FormField>
                   <FormField label="Find columns by" stretch>
@@ -422,7 +424,7 @@ function FormatModal({
                     />
                   </FormField>
                   {!d.byHeader && (
-                    <FormField label="Number of columns" description="Rows with a different count are ignored." errorText={err('settings.columnCount')}>
+                    <FormField label="Number of columns" constraintText="Rows with a different count are ignored." errorText={err('settings.columnCount')}>
                       <Input type="number" inputMode="numeric" value={d.columnCount} onChange={(e) => set({ columnCount: e.detail.value })} />
                     </FormField>
                   )}
@@ -570,7 +572,13 @@ export default function StatementFormatsPage() {
         }
         empty={<EmptyState title="No statement formats" action={canEdit && <Button onClick={() => setModal({ initial: null, editingId: null })}>Create format</Button>} />}
         columnDefinitions={[
-          { id: 'name', header: 'Name', cell: (f) => f.name, isRowHeader: true, width: 230 },
+          {
+            id: 'name',
+            header: 'Name',
+            cell: (f) => (canEdit ? <EditLink onClick={() => setModal({ initial: f, editingId: f.statementFormatIdx })}>{f.name}</EditLink> : f.name),
+            isRowHeader: true,
+            width: 230,
+          },
           { id: 'pattern', header: 'File name contains', cell: (f) => <Box variant="code">{f.fileNamePattern}</Box>, width: 230 },
           { id: 'type', header: 'Type', cell: (f) => f.fileType.toUpperCase(), width: 80 },
           { id: 'kind', header: 'Statement kind', cell: (f) => (f.fileType === 'pdf' ? 'PDF layout' : PARSER_LABELS[f.parser!]), width: 150 },

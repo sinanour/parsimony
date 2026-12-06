@@ -16,7 +16,7 @@ import TextFilter from '@cloudscape-design/components/text-filter';
 import Toggle from '@cloudscape-design/components/toggle';
 import { TEXT_LIMITS, type Payee, type PayeeInput } from '../../../shared/types';
 import { api } from '../api/client';
-import { ConfirmModal, EmptyState } from '../components/common';
+import { ConfirmModal, EditLink, EmptyState } from '../components/common';
 import PaymentModal from '../components/PaymentModal';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
@@ -218,7 +218,7 @@ export default function PayeesPage() {
         }
         empty={<EmptyState title="No payees" action={canEdit && <Button onClick={() => setEditing(null)}>Create payee</Button>} />}
         columnDefinitions={[
-          { id: 'payee', header: 'Payee', cell: (p) => p.payee, sortingField: 'payee', isRowHeader: true, width: 300 },
+          { id: 'payee', header: 'Payee', cell: (p) => (canEdit ? <EditLink onClick={() => setEditing(p)}>{p.payee}</EditLink> : p.payee), sortingField: 'payee', isRowHeader: true, width: 300 },
           { id: 'category', header: 'Category', cell: (p) => p.payeeCategory || '—', sortingField: 'payeeCategory' },
           { id: 'period', header: 'Frequency', cell: (p) => periodLabel(p.paymentPeriod), sortingField: 'paymentPeriod' },
           { id: 'status', header: 'Status', cell: (p) => <StatusIndicator type={p.isActive ? 'success' : 'stopped'}>{p.isActive ? 'Active' : 'Inactive'}</StatusIndicator> },

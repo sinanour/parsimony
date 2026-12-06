@@ -12,7 +12,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table from '@cloudscape-design/components/table';
 import type { Role, User } from '../../../../shared/types';
 import { api } from '../../api/client';
-import { ConfirmModal, EmptyState } from '../../components/common';
+import { ConfirmModal, EditLink, EmptyState } from '../../components/common';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
 import { useAsync } from '../../hooks/useAsync';
@@ -76,7 +76,17 @@ export default function UsersPage() {
         }
         empty={<EmptyState title="No users" />}
         columnDefinitions={[
-          { id: 'email', header: 'Email', cell: (u) => u.email + (u.userId === me?.userId ? ' (you)' : ''), isRowHeader: true },
+          {
+            id: 'email',
+            header: 'Email',
+            cell: (u) => (
+              <>
+                <EditLink onClick={() => setEditing({ mode: 'edit', user: u })}>{u.email}</EditLink>
+                {u.userId === me?.userId && ' (you)'}
+              </>
+            ),
+            isRowHeader: true,
+          },
           { id: 'name', header: 'Name', cell: (u) => u.displayName ?? '—' },
           { id: 'role', header: 'Role', cell: (u) => ROLE_LABELS[u.role] },
           { id: 'lastLogin', header: 'Last sign-in', cell: (u) => when(u.lastLoginAt) },
