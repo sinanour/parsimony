@@ -168,7 +168,7 @@ describe('expenses & deposits', () => {
     const all = (await api('GET', '/api/expenses?pageSize=500')).data.items as any[];
     const cats = [...new Set(all.map((e) => e.category).filter(Boolean))].slice(0, 2) as string[];
     assert.equal(cats.length, 2);
-    const sp = new URLSearchParams([...cats.map((c) => ['category', c]), ['category', '__uncategorized__'], ['pageSize', '500']]);
+    const sp = new URLSearchParams([...cats.map((c): [string, string] => ['category', c]), ['category', '__uncategorized__'], ['pageSize', '500']]);
     const multi = await api('GET', `/api/expenses?${sp}`);
     assert.ok(multi.data.items.some((e: any) => e.category === null));
     assert.ok(multi.data.items.every((e: any) => e.category === null || cats.includes(e.category)));

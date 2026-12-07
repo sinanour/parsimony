@@ -31,7 +31,11 @@ export interface App {
   migrationsApplied: string[];
 }
 
+/** Set by scripts/build-binary.mjs when bundling a standalone binary, which has no package.json to read. */
+declare const __PARSIMONY_VERSION__: string | undefined;
+
 export const VERSION: string = (() => {
+  if (typeof __PARSIMONY_VERSION__ === 'string') return __PARSIMONY_VERSION__;
   try {
     return JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8')).version ?? '0.0.0';
   } catch {

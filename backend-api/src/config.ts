@@ -1,11 +1,18 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { StaticRoot } from './http';
+import { embeddedFiles, isBinary } from './runtime';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 /** backend-api/ */
 export const packageRoot = path.resolve(here, '..');
 /** The repository root (parent of backend-api/). */
 export const repoRoot = path.resolve(packageRoot, '..');
+/**
+ * What relative paths (DATA_DIR, ...) and .env are resolved against: the repository root, so the server behaves
+ * the same from any cwd, or for a standalone binary, which has no repository, the directory it is started in.
+ */
+export const baseDir = isBinary ? process.cwd() : repoRoot;
 
 function env(name: string, fallback: string): string {
   const v = process.env[name];
@@ -48,8 +55,14 @@ export function parseDuration(name: string, value: string): number {
   return Number(m[1]) * unit;
 }
 
-/** Resolves relative paths against the repository root so the server behaves the same from any cwd. */
-const resolvePath = (p: string) => (path.isAbsolute(p) ? p : path.resolve(repoRoot, p));
+const resolvePath = (p: string) => (path.isAbsolute(p) ? p : path.resolve(baseDir, p));
+
+/** WEB_DIST if set; otherwise the build in the repository, or the copy embedded in a standalone binary. */
+function webDist(): StaticRoot {
+  const dir = env('WEB_DIST', '');
+  if (dir) return resolvePath(dir);
+  return isBinary ? embeddedFiles('web/') : path.join(repoRoot, 'web-frontend', 'dist');
+}
 
 export function loadConfig() {
   const dataDir = resolvePath(env('DATA_DIR', 'data'));
@@ -91,7 +104,7 @@ export function loadConfig() {
     backupInterval: parseDuration('BACKUP_INTERVAL', env('BACKUP_INTERVAL', '0')),
     /** Where each new backup is also uploaded (S3-compatible storage), or null. */
     backupS3,
-    webDist: resolvePath(env('WEB_DIST', path.join(repoRoot, 'web-frontend', 'dist'))),
+    webDist: webDist(),
     currency: env('CURRENCY', 'CAD'),
     locale: env('LOCALE', 'en-CA'),
     auth: {

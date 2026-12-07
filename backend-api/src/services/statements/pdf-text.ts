@@ -1,5 +1,11 @@
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+// @ts-expect-error: pdfjs-dist ships no type declarations for its worker module.
+import * as pdfjsWorker from 'pdfjs-dist/legacy/build/pdf.worker.mjs';
 import type { TextItem } from 'pdfjs-dist/types/src/display/api';
+
+// In Node, pdfjs runs its worker on the main thread. Handing it the worker module here saves it from importing
+// pdf.worker.mjs by path at runtime, which fails in the bundled standalone binary.
+(globalThis as { pdfjsWorker?: unknown }).pdfjsWorker = pdfjsWorker;
 
 /**
  * Column boundaries (x positions in points) for turning a statement page into tab-separated text.

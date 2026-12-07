@@ -14,6 +14,7 @@ import { parseArgs } from 'node:util';
 import readline from 'node:readline';
 import { loadConfig } from '../config';
 import { loadDotEnv } from '../dotenv';
+import { isBinary } from '../runtime';
 import { Db } from '../db';
 import { migrate } from '../migrations';
 import { hashPassword, passwordSchema } from '../auth/passwords';
@@ -132,7 +133,7 @@ async function main() {
       break;
     }
     default:
-      console.log('Usage: npm run users -- <list | create | reset-password | set-role> [--email E] [--role R] [--name N]');
+      console.log(`Usage: ${isBinary ? 'parsimony users' : 'npm run users --'} <list | create | reset-password | set-role> [--email E] [--role R] [--name N]`);
       process.exit(command ? 1 : 0);
   }
   db.close();

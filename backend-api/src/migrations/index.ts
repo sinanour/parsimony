@@ -2,17 +2,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Db } from '../db';
+import { embeddedNames, isBinary, readEmbedded } from '../runtime';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 
-/** Migration files are `NNN_description.sql`, applied in name order. */
+/**
+ * Migration files are `NNN_description.sql`, applied in name order. `file` is a path in this directory, or in a
+ * standalone binary, the key of the embedded copy.
+ */
 export function listMigrations(): { id: string; file: string }[] {
-  return fs
-    .readdirSync(dir)
+  return (isBinary ? embeddedNames('migrations/') : fs.readdirSync(dir))
     .filter((f) => /^\d{3}_[\w-]+\.sql$/.test(f))
     .sort()
-    .map((f) => ({ id: f.replace(/\.sql$/, ''), file: path.join(dir, f) }));
+    .map((f) => ({ id: f.replace(/\.sql$/, ''), file: isBinary ? `migrations/${f}` : path.join(dir, f) }));
 }
+
+const readMigration = (file: string) => (isBinary ? readEmbedded(file).toString('utf8') : fs.readFileSync(file, 'utf8'));
 
 /** Whether any migration has not been applied yet (true for a database that has never been migrated). */
 export function hasPendingMigrations(db: Db): boolean {
@@ -32,7 +37,7 @@ export function migrate(db: Db): string[] {
   const applied: string[] = [];
   for (const m of listMigrations()) {
     if (done.has(m.id)) continue;
-    const sql = fs.readFileSync(m.file, 'utf8');
+    const sql = readMigration(m.file);
     db.tx(() => {
       db.raw.exec(sql);
       db.run('INSERT INTO schema_migrations (id) VALUES (?)', [m.id]);

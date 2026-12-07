@@ -417,22 +417,48 @@ const MIME: Record<string, string> = {
 
 const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.svg']);
 
+/** The built web app: a directory, or files keyed by '/'-separated relative path (embedded in the binary). */
+export type StaticRoot = string | ReadonlyMap<string, Buffer>;
+
+interface StaticSource {
+  isFile(rel: string): boolean;
+  send(rel: string, res: ServerResponse): void;
+}
+
+function staticSource(root: StaticRoot): StaticSource | null {
+  if (typeof root !== 'string') {
+    if (root.size === 0) return null;
+    return { isFile: (rel) => root.has(rel), send: (rel, res) => res.end(root.get(rel)) };
+  }
+  if (!fs.existsSync(root)) return null;
+  const resolve = (rel: string) => {
+    const file = path.join(root, rel);
+    return file.startsWith(root + path.sep) ? file : null;
+  };
+  return {
+    isFile: (rel) => {
+      const file = resolve(rel);
+      return file !== null && fs.existsSync(file) && fs.statSync(file).isFile();
+    },
+    send: (rel, res) => void fs.createReadStream(resolve(rel)!).pipe(res),
+  };
+}
+
 /** Serves the built web app with SPA fallback to index.html. */
-export function serveStatic(root: string, req: IncomingMessage, res: ServerResponse): boolean {
-  if (!fs.existsSync(root)) return false;
+export function serveStatic(root: StaticRoot, req: IncomingMessage, res: ServerResponse): boolean {
+  const source = staticSource(root);
+  if (!source) return false;
   const url = new URL(req.url ?? '/', 'http://localhost');
   let rel: string;
   try {
-    rel = path.normalize(decodeURIComponent(url.pathname)).replace(/^([/\\])+/, '');
+    rel = path.normalize(decodeURIComponent(url.pathname)).replace(/^([/\\])+/, '').split(path.sep).join('/');
   } catch {
     return false;
   }
-  let file = path.join(root, rel);
-  if (file !== root && !file.startsWith(root + path.sep)) return false;
-  if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(root, 'index.html');
-  if (!fs.existsSync(file)) return false;
+  let file = source.isFile(rel) ? rel : 'index.html';
+  if (!source.isFile(file)) return false;
   const ext = path.extname(file);
-  const immutable = file.includes(`${path.sep}assets${path.sep}`);
+  const immutable = file.startsWith('assets/');
   const headers: Record<string, string> = {
     'Content-Type': MIME[ext] ?? 'application/octet-stream',
     'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
@@ -440,7 +466,7 @@ export function serveStatic(root: string, req: IncomingMessage, res: ServerRespo
   // The build writes .br/.gz copies of large files (web-frontend/scripts/compress-dist.mjs); serve one the client accepts.
   const accepted = String(req.headers['accept-encoding'] ?? '');
   for (const [encoding, suffix] of [['br', '.br'], ['gzip', '.gz']] as const) {
-    if (new RegExp(`\\b${encoding}\\b`).test(accepted) && fs.existsSync(file + suffix)) {
+    if (new RegExp(`\\b${encoding}\\b`).test(accepted) && source.isFile(file + suffix)) {
       file += suffix;
       headers['Content-Encoding'] = encoding;
       break;
@@ -449,6 +475,6 @@ export function serveStatic(root: string, req: IncomingMessage, res: ServerRespo
   if (COMPRESSIBLE.has(ext)) headers['Vary'] = 'Accept-Encoding';
   res.writeHead(200, headers);
   if (req.method === 'HEAD') res.end();
-  else fs.createReadStream(file).pipe(res);
+  else source.send(file, res);
   return true;
 }

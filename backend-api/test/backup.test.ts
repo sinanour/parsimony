@@ -237,3 +237,31 @@ test('the web app is served pre-compressed when the client accepts it', async ()
     server.close();
   }
 });
+
+test('the web app is served from embedded files (standalone binary), with the SPA fallback', async () => {
+  const files = new Map([
+    ['index.html', Buffer.from('<html>index</html>')],
+    ['assets/app.js', Buffer.from('plain')],
+    ['assets/app.js.br', Buffer.from('brotli')],
+  ]);
+  const server = http.createServer((req, res) => {
+    if (!serveStatic(files, req, res)) res.writeHead(404).end();
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const br = await fetch(`${base}/assets/app.js`, { headers: { 'accept-encoding': 'br' } });
+    assert.equal(br.headers.get('content-encoding'), 'br');
+    assert.equal(br.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+    const plain = await fetch(`${base}/assets/app.js`, { headers: { 'accept-encoding': 'identity' } });
+    assert.equal(await plain.text(), 'plain');
+    for (const p of ['/', '/expenses/42', '/assets/missing.js', '/../../etc/passwd', '/%2e%2e/%2e%2e/etc/passwd']) {
+      const res = await fetch(base + p);
+      assert.equal(await res.text(), '<html>index</html>', p);
+      assert.equal(res.headers.get('cache-control'), 'no-cache', p);
+    }
+    assert.equal(serveStatic(new Map(), { url: '/', headers: {} } as http.IncomingMessage, {} as http.ServerResponse), false);
+  } finally {
+    server.close();
+  }
+});

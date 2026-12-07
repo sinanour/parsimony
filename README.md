@@ -30,6 +30,7 @@ backend-api/    API server, SQLite migrations, auth, statement parsers, tests
 web-frontend/   React single-page app
 deployment/     Dockerfiles, nginx, Compose (+ Caddy), a CLI that deploys over SSH, and Fly.io Sprite scripts
 shared/         API types used by both sides
+scripts/        Building and smoke-testing the standalone binary
 docs/           Specification, design and README screenshots
 ```
 
@@ -112,6 +113,39 @@ docker run -d -p 127.0.0.1:3001:3001 -v parsimony-data:/data ghcr.io/sinanour/pa
 
 Put it behind something that terminates HTTPS before exposing it; the Compose + Caddy setup does that
 for you.
+
+### Standalone binary
+
+Each [release](https://github.com/sinanour/parsimony/releases) includes a single executable for Linux
+(x64, arm64), macOS (Apple Silicon, Intel) and Windows (x64). Each executable contains the server, the
+web app and Node.js, so the machine needs nothing installed. Download and unpack one, then run it:
+
+```bash
+./parsimony                  # serves everything on http://127.0.0.1:3001
+./parsimony users list       # the same commands as `npm run users -- …`
+./parsimony demo-data        # load the fictional dataset into an empty database
+./parsimony --help
+```
+
+Settings come from the environment and from a `.env` file in the **current directory**. Relative
+paths, including the default `DATA_DIR` (`./data`), are resolved against the current directory too.
+To run it in the background, wrap it in a systemd unit, a launchd agent or a Windows service.
+
+The binaries aren't notarized by Apple or signed for Windows. On macOS, run
+`xattr -d com.apple.quarantine parsimony` once after downloading. On Windows, choose
+**More info → Run anyway** the first time.
+
+To build one for the computer you're on (needs Node.js 26+):
+
+```bash
+npm install
+npm run build:binary         # → build/binary/parsimony (parsimony.exe on Windows)
+npm run smoke:binary         # starts it against an empty directory and checks it works
+```
+
+Pushing a version tag (`git tag v1.2.3 && git push origin v1.2.3`) runs
+[.github/workflows/release.yml](.github/workflows/release.yml). It builds and smoke-tests the binary
+on each platform, then attaches the archives and a `SHA256SUMS.txt` file to that tag's GitHub release.
 
 ## Configuration
 
