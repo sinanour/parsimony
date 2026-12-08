@@ -13,7 +13,8 @@ books with different roles, over HTTPS.
 * **Statement import**: upload CSV/PDF statements, preview with duplicate detection, then commit.
 * **Statement formats & PDF layouts**: teach Parsimony a new bank's statements from the browser. Map
   CSV columns, or have a PDF layout inferred from a few sample statements, then check and adjust it
-  against those samples before saving. No code changes are needed.
+  on the statements' pages: drag the column boundaries and see the transactions update. No code
+  changes are needed.
 * **Rules**: "description contains X → category Y", with a dry run before applying.
 * **Reports**: monthly spending, payment totals, statement coverage, a business-account export for your
   accountant, and a Huqúqu'lláh calculation.
@@ -226,8 +227,10 @@ never stored.
 
 ![Starting a new PDF layout from two sample statements](docs/screenshots/pdf-layout-start.png)
 
-**Check and adjust it.** The result opens in the editor with notes on anything that couldn't be
-inferred. Every part of the layout can be changed there:
+**Check and adjust it.** The result opens in the editor, with notes on anything that couldn't be
+inferred. On a wide screen, the sample statement takes most of the page and the layout's settings sit
+in a panel beside it. Drag the divider to resize the panel; each side scrolls on its own. On a narrow
+screen the settings come first and the sample below them. Every part of the layout can be changed:
 
 * **Basics**: name, description, and statement kind. On a *bank account* layout, money in becomes a
   deposit. On a *credit card* layout, credits are refunds and card payments are skipped.
@@ -239,15 +242,27 @@ inferred. Every part of the layout can be changed there:
   row style: either *every transaction has its own date*, or *a date starts a day's transactions*.
 * **Statement fields**: label rules that read the account number and the total debits and credits.
 
-![The inferred layout in the editor: basics and page grid](docs/screenshots/pdf-layout-inferred.png)
+![The PDF layout editor: the sample statement with its columns on the left, the layout's settings in a resizable panel on the right](docs/screenshots/pdf-layout-editor.png)
 
-**Test before saving.** **Run test** runs the unsaved layout against the samples. For each one you see
-the statement period, the fields that were read, the transactions it yields, and any warnings (for
-example, transactions that don't add up to a statement total). The **text grid** shows the
-statement's text cut into numbered columns by the page grid. Dragging a column's right edge moves
-that boundary, and the test runs again.
+**Adjust the columns on the page.** The sample is shown as it prints, one page at a time. Use the page
+buttons to move between pages (odd and even pages can have their own boundaries) and the zoom buttons
+to enlarge it. Each column the page grid cuts is shaded in its own colour and titled with what the
+layout reads from it, e.g. *1 · Date*, *2 · Description* or *5 · not read*. Every column boundary is a
+dashed line. Drag it left or right to move that boundary: while you drag, a label names the two columns
+it separates and its position in points. A boundary can also be focused and moved with the arrow keys
+(hold Shift for 10 points). The rows the statement period, account number and totals were read from
+are outlined in their own colours, and the legend above the page links to the page each is on. With
+several samples, choose which one to show; samples can also be added here, including to a layout
+started by hand.
 
-![Test results for a sample: the statement period, fields, parsed transactions and the text grid](docs/screenshots/pdf-layout-test.png)
+<img src="docs/screenshots/pdf-layout-preview.png" width="500" alt="Dragging the boundary between the description and debit columns on a sample statement, with the statement period, account number and totals outlined">
+
+**Check the results.** After every change, whether a dragged boundary or an edited setting, the samples
+are read again and the results below the page update. They show the statement period, the fields that
+were read, the transactions, and any warnings (for example, transactions that don't add up to a statement
+total). A layout with errors isn't tested until they're fixed; the last results stay in view meanwhile.
+
+<img src="docs/screenshots/pdf-layout-results.png" width="500" alt="What the layout read from the sample: the statement period, account number and totals, and its eight transactions">
 
 After saving, create a PDF statement format that uses the layout, or choose **Create PDF layout**
 from the layout picker in the statement format dialog. That opens the editor and returns to the

@@ -274,7 +274,8 @@ file name (case-insensitive) is used; the longest pattern wins. Formats are data
   pdfjs text runs are grouped into lines with pdfminer's rules (line overlap 0.5, char margin 2.0, word
   margin 0.1), placed into cells by the layout's tab stops (odd/even pages) and into rows by snapping the
   line bottom to a band of `rowSnap` points; text that isn't upright is ignored. The strip characters are
-  removed, then each row in turn may:
+  removed, then each row in turn may (each row keeps the box around its text, in points from the page's
+  top-left corner, and the rows that gave the period or a field are reported, for the editor's page preview):
   1. split leading dates back out of the description (`splitMergedDates`; the pattern is built from the
      transaction date format, one date per cell before the description);
   2. clear held description lines (`dayGroups`: anything in the date column);

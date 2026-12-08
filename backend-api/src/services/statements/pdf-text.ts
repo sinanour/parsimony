@@ -62,6 +62,7 @@ interface Line {
   x0: number;
   x1: number;
   y0: number;
+  y1: number;
   last: Run;
 }
 
@@ -95,9 +96,10 @@ function groupLines(runs: Run[]): Line[] {
       line.x0 = Math.min(line.x0, run.x0);
       line.x1 = Math.max(line.x1, run.x1);
       line.y0 = Math.min(line.y0, run.y0);
+      line.y1 = Math.max(line.y1, run.y1);
       line.last = run;
     } else {
-      line = { text: run.text, x0: run.x0, x1: run.x1, y0: run.y0, last: run };
+      line = { text: run.text, x0: run.x0, x1: run.x1, y0: run.y0, y1: run.y1, last: run };
       lines.push(line);
     }
   }
@@ -113,18 +115,20 @@ const tabStopFor = (x: number, stops: number[]) => {
   return stops.length;
 };
 
-/** A text line as pdfminer's layout analysis groups it: trimmed text and its horizontal extent and bottom. */
+/** A text line as pdfminer's layout analysis groups it: trimmed text, its horizontal extent, its bottom and its top. */
 export interface PdfLine {
   text: string;
   x0: number;
   x1: number;
   y0: number;
+  y1: number;
 }
 
 /** One page's upright text lines, in drawing order. */
 export interface PdfPage {
   /** One-based. */
   pageNo: number;
+  /** As displayed, in points (after the page's /Rotate). */
   width: number;
   height: number;
   lines: PdfLine[];
@@ -158,9 +162,12 @@ export async function extractPdfPages(data: Uint8Array): Promise<PdfPage[]> {
       page.cleanup();
       const [vx0, vy0, vx1, vy1] = page.view;
       const lines = groupLines(runs)
-        .map(({ text, x0, x1, y0 }) => ({ text: text.trim(), x0, x1, y0 }))
+        .map(({ text, x0, x1, y0, y1 }) => ({ text: text.trim(), x0, x1, y0, y1 }))
         .filter((l) => l.text);
-      pages.push({ pageNo, width: Math.abs(vx1 - vx0), height: Math.abs(vy1 - vy0), lines });
+      // Turned a quarter, the page's width and height trade places (as it is displayed, and in `lines`).
+      const sideways = page.rotate % 180 !== 0;
+      const [w, h] = [Math.abs(vx1 - vx0), Math.abs(vy1 - vy0)];
+      pages.push({ pageNo, width: sideways ? h : w, height: sideways ? w : h, lines });
     }
     return pages;
   } finally {
@@ -168,18 +175,32 @@ export async function extractPdfPages(data: Uint8Array): Promise<PdfPage[]> {
   }
 }
 
+/** Where a row's text sits on its page, in points from the page's top-left corner. */
+export interface PdfRowBox {
+  x0: number;
+  x1: number;
+  top: number;
+  bottom: number;
+}
+
+/** One row of a page's grid: its cells, and the box around the text in it. */
+export interface PdfGridRow {
+  cells: string[];
+  box: PdfRowBox;
+}
+
 /**
  * Cuts a page into rows (top to bottom) of cells between the tab stops: lines whose bottoms fall in the same
  * band of `rowSnap` points share a row, and lines in the same cell are joined (with a space where they don't touch).
  */
-export function pageRows(page: PdfPage, stops: TabStops): string[][] {
+export function pageGridRows(page: PdfPage, stops: TabStops): PdfGridRow[] {
   const tabStops = page.pageNo % 2 === 0 ? stops.evenPages : stops.oddPages;
-  const rows = new Map<number, { cells: string[]; rightEdges: (number | null)[] }>();
+  const rows = new Map<number, { cells: string[]; rightEdges: (number | null)[]; x0: number; x1: number; y0: number; y1: number }>();
   for (const line of page.lines) {
     const y = line.y0 - (((line.y0 % stops.rowSnap) + stops.rowSnap) % stops.rowSnap);
     let row = rows.get(y);
     if (!row) {
-      row = { cells: Array(tabStops.length + 1).fill(''), rightEdges: Array(tabStops.length + 1).fill(null) };
+      row = { cells: Array(tabStops.length + 1).fill(''), rightEdges: Array(tabStops.length + 1).fill(null), x0: line.x0, x1: line.x1, y0: line.y0, y1: line.y1 };
       rows.set(y, row);
     }
     const col = tabStopFor(line.x0, tabStops);
@@ -187,9 +208,22 @@ export function pageRows(page: PdfPage, stops: TabStops): string[][] {
     if (right !== null && line.x0 - right >= 0.5) row.cells[col] += ' ';
     row.cells[col] += line.text;
     row.rightEdges[col] = line.x1;
+    row.x0 = Math.min(row.x0, line.x0);
+    row.x1 = Math.max(row.x1, line.x1);
+    row.y0 = Math.min(row.y0, line.y0);
+    row.y1 = Math.max(row.y1, line.y1);
   }
-  return [...rows.keys()].sort((p, q) => q - p).map((y) => rows.get(y)!.cells);
+  const round = (n: number) => Math.round(n * 10) / 10;
+  return [...rows.keys()]
+    .sort((p, q) => q - p)
+    .map((y) => {
+      const r = rows.get(y)!;
+      return { cells: r.cells, box: { x0: round(r.x0), x1: round(r.x1), top: round(page.height - r.y1), bottom: round(page.height - r.y0) } };
+    });
 }
+
+/** The page's rows of cells, top to bottom (see pageGridRows). */
+export const pageRows = (page: PdfPage, stops: TabStops): string[][] => pageGridRows(page, stops).map((r) => r.cells);
 
 /** A page as tab-separated text: one line per row, cells separated by tabs. */
 export const pageText = (page: PdfPage, stops: TabStops) =>

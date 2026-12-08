@@ -1,6 +1,6 @@
-import type { PdfFieldName, PdfFieldRule, PdfLayoutSpec, PdfPeriodSpec, PdfSampleResult, StatementFormatSettings, StatementParserKind } from '../../../../shared/types';
+import type { PdfFieldName, PdfFieldRule, PdfLayoutSpec, PdfPeriodSpec, PdfRowRole, PdfSampleResult, StatementFormatSettings, StatementParserKind } from '../../../../shared/types';
 import { readCsv } from './csv';
-import { extractPdfPages, pageText, type PdfPage } from './pdf-text';
+import { extractPdfPages, pageGridRows, type PdfPage } from './pdf-text';
 import { compileDateFormat, isoDate, pyFloat, splitlines, strptime, type PyDate } from './python-compat';
 
 /**
@@ -121,13 +121,34 @@ export interface PdfLayoutResult {
   detail: Omit<PdfSampleResult, 'fileName' | 'warnings'>;
 }
 
-/** The statement's rows: each page cut by the layout's grid, with the strip characters removed. */
-export function layoutRows(spec: PdfLayoutSpec, pages: PdfPage[]): { page: number; cells: string[] }[] {
-  const out: { page: number; cells: string[] }[] = [];
+/**
+ * The statement's rows: each page cut by the layout's grid, with the strip characters removed. Each row keeps
+ * the box of the page row it came from (a page row rarely splits in more, on a line break inside its text).
+ */
+export function layoutRows(spec: PdfLayoutSpec, pages: PdfPage[]): PdfSampleResult['grid'] {
+  const out: PdfSampleResult['grid'] = [];
   for (const page of pages) {
-    let text = pageText(page, spec.grid);
-    for (const c of spec.stripCharacters) text = text.replaceAll(c, '');
-    for (const line of splitlines(text)) out.push({ page: page.pageNo, cells: readCsv(line, '\t')[0] ?? [] });
+    const rows = pageGridRows(page, spec.grid);
+    // The page's text is read as a whole, as it always was; offsets map each line back to its page row.
+    const texts = rows.map((r) => {
+      let text = r.cells.join('\t');
+      for (const c of spec.stripCharacters) text = text.replaceAll(c, '');
+      return text;
+    });
+    const text = texts.join('\n');
+    /** Where each page row's text ends in `text` (at its newline). */
+    const ends: number[] = [];
+    let offset = -1;
+    for (const t of texts) ends.push((offset += t.length + 1));
+    // splitlines' pieces are consecutive, each followed by one line break ("\r\n" counts as one).
+    let at = 0;
+    let row = 0;
+    for (const line of splitlines(text)) {
+      while (row < rows.length - 1 && at > ends[row]) row++;
+      out.push({ page: page.pageNo, cells: readCsv(line, '\t')[0] ?? [], box: rows[row].box });
+      at += line.length;
+      at += text.startsWith('\r\n', at) ? 2 : 1;
+    }
   }
   return out;
 }
@@ -155,6 +176,12 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
   let credits = 0;
   const out: string[][] = [];
   const transactions: PdfLayoutResult['detail']['transactions'] = [];
+  const highlights: PdfLayoutResult['detail']['highlights'] = [];
+
+  /** Marks a row as the source of the period or a field (once per role and row). */
+  const highlight = (row: number, role: PdfRowRole) => {
+    if (!highlights.some((h) => h.row === row && h.role === role)) highlights.push({ row, role });
+  };
 
   /** The date in a date cell, or null when it isn't one (or, without a year, falls outside the period). */
   const dateOf = (value: string): PyDate | null => {
@@ -206,7 +233,7 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
     open = null;
   };
 
-  for (const { page, cells } of grid) {
+  for (const [index, { page, cells }] of grid.entries()) {
     // A description doesn't continue onto the next page (the page's header and footer would join it).
     if (open && open.page !== page) flush();
     const row = [...cells];
@@ -226,16 +253,25 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
         const label = rule.labelSource === 'previousCell' ? values.at(-2)! : values.slice(0, -1).join('');
         if (!labelMatches(rule, label.slice(0, MAX_MATCH_TEXT))) continue;
         if (rule.field === 'accountNumber') {
-          if (fields.accountNumber === null) fields.accountNumber = value;
+          if (fields.accountNumber === null) {
+            fields.accountNumber = value;
+            highlight(index, 'accountNumber');
+          }
           continue;
         }
         const n = pyFloat(rule.ignoreSign ? value.replace(/[+-]/g, '') : value);
         const current = fields[rule.field];
         if (rule.combine === 'set') {
-          if (current === null) fields[rule.field] = n;
+          if (current === null) {
+            fields[rule.field] = n;
+            if (n !== null) highlight(index, rule.field);
+          }
         } else if (current !== null) {
           if (n === null) warnings.push(`${fileName}: couldn't read the statement's ${label.trim().toLowerCase()} total ("${value.trim()}").`);
-          else fields[rule.field] = round2(current + n);
+          else {
+            fields[rule.field] = round2(current + n);
+            highlight(index, rule.field);
+          }
         }
       }
     }
@@ -250,6 +286,7 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
         const period = readPeriod(spec.period, m[1], m[2]);
         if (period) {
           ({ start, end } = period);
+          highlight(index, 'period');
           break;
         }
       }
@@ -336,7 +373,7 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
     // Re-read as the original did (cells joined with tabs and parsed again), so quoting behaves the same.
     rows: out.map((cells) => readCsv(cells.join('\t'), '\t')[0] ?? []),
     warnings,
-    detail: { grid, transactions, period: start && end ? { start: isoDate(start), end: isoDate(end) } : null, fields: shown },
+    detail: { grid, highlights, transactions, period: start && end ? { start: isoDate(start), end: isoDate(end) } : null, fields: shown },
   };
 }
 

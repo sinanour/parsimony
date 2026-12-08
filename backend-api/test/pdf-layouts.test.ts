@@ -280,6 +280,34 @@ describe('PDF layout analysis', () => {
     assert.deepEqual(a.samples[1].transactions[2], { date: '2026-02-10', description: 'INTEREST PAID', debit: null, credit: 1.05, accountNumber: '123-456-7' });
   });
 
+  test('places each grid row on its page, and marks the rows the period and statement fields came from', async () => {
+    const card = analyzePdfSamples([await load('Example Card March.pdf', cardPdf())]).samples[0];
+    assert.ok(card.period);
+    assert.deepEqual(
+      card.highlights.filter((h) => h.role === 'period').map((h) => card.grid[h.row].page),
+      [1],
+    );
+
+    const [jan] = analyzePdfSamples([await load('Example CU 2026-01.pdf', cuJan()), await load('Example CU 2026-02.pdf', cuFeb())]).samples;
+    const rowOf = (role: string) => {
+      const marked = jan.highlights.filter((h) => h.role === role);
+      assert.equal(marked.length, 1, role);
+      return jan.grid[marked[0].row];
+    };
+    assert.match(rowOf('accountNumber').cells.join(' '), /Account No\..*123-456-7/);
+    assert.match(rowOf('totalDebits').cells.join(' '), /Total withdrawals.*2069\.77/);
+    assert.match(rowOf('totalCredits').cells.join(' '), /Total deposits.*2550\.00/);
+    // "Account No." is drawn at x 50 on a baseline 740 pt up a 792 pt page, in 9 pt type.
+    const { box } = rowOf('accountNumber');
+    assert.equal(box.x0, 50);
+    assert.ok(box.x1 > 140 + 30, `the box reaches past the account number (${box.x1})`);
+    assert.ok(box.top > 792 - 740 - 9 - 1 && box.top < 792 - 740, `top ${box.top}`);
+    assert.ok(box.bottom > 792 - 740 && box.bottom < 792 - 740 + 4, `bottom ${box.bottom}`);
+    // Rows run down the page.
+    const page1 = jan.grid.filter((r) => r.page === 1);
+    assert.ok(page1.every((r, i) => i === 0 || r.box.top >= page1[i - 1].box.top));
+  });
+
   test('infers a card layout: a period with a dash, wrapped descriptions, one signed amount column', async () => {
     const a = analyzePdfSamples([await load('Example Card March.pdf', cardPdf())]);
     const s = pdfLayoutSpec.parse(a.spec);

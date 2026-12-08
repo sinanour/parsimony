@@ -470,7 +470,7 @@ export function analyzePdfSamples(samples: AnalysisSample[], kindHint?: Statemen
     transactions: { dateColumn: 0, dateFormat: '%b %d', descriptionColumn: 1, amounts: { style: 'split', debitColumn: 2, creditColumn: 3 }, rowStyle: 'dayGroups', splitMergedDates: false },
   };
   if (!dateFormat) {
-    notes.push('No transaction dates were recognised in the samples, so this is a starting point to edit by hand. Use “Test” to see how the pages are cut into cells.');
+    notes.push('No transaction dates were recognised in the samples, so this is a starting point to edit by hand. The page preview shows how the columns cut the pages.');
     return { spec: fallback, suggestedName: suggestName(samples), notes, samples: sampleResults(fallback, samples) };
   }
 
@@ -490,7 +490,7 @@ export function analyzePdfSamples(samples: AnalysisSample[], kindHint?: Statemen
   const sameShape = (a: Columns, b: Columns) => a.dates.length === b.dates.length && a.amounts.length === b.amounts.length && a.stops.length === b.stops.length;
   const master = odd && even ? (odd.txRows.length >= even.txRows.length ? odd : even) : (odd ?? even);
   if (!master) {
-    notes.push(`Dates in the format ${dateFormat} were found, but no rows with amounts next to them. Edit the layout by hand, and use “Test” to check it.`);
+    notes.push(`Dates in the format ${dateFormat} were found, but no rows with amounts next to them. Edit the layout by hand, and check it against the page preview.`);
     const spec = { ...fallback, transactions: { ...fallback.transactions, dateFormat } };
     return { spec, suggestedName: suggestName(samples), notes, samples: sampleResults(spec, samples) };
   }
@@ -595,7 +595,7 @@ export function analyzePdfSamples(samples: AnalysisSample[], kindHint?: Statemen
       spec = candidate;
     }
   }
-  if (best === 0) notes.push('No transactions could be read with the inferred layout. Use “Test” to see the text grid, and adjust the columns and formats.');
+  if (best === 0) notes.push('No transactions could be read with the inferred layout. Check the columns against the page preview, and adjust them and the formats.');
 
   // 4. Fields: the account number (bank statements) and totals that match the transactions found.
   const fields: PdfFieldRule[] = [];

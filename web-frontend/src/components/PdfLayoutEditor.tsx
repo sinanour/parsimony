@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import Alert from '@cloudscape-design/components/alert';
 import AttributeEditor from '@cloudscape-design/components/attribute-editor';
 import Box from '@cloudscape-design/components/box';
@@ -7,18 +7,18 @@ import Checkbox from '@cloudscape-design/components/checkbox';
 import ColumnLayout from '@cloudscape-design/components/column-layout';
 import ContentLayout from '@cloudscape-design/components/content-layout';
 import Container from '@cloudscape-design/components/container';
-import ExpandableSection from '@cloudscape-design/components/expandable-section';
 import FileUpload from '@cloudscape-design/components/file-upload';
 import Form from '@cloudscape-design/components/form';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import Input from '@cloudscape-design/components/input';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
+import PanelLayout from '@cloudscape-design/components/panel-layout';
 import RadioGroup from '@cloudscape-design/components/radio-group';
 import SegmentedControl from '@cloudscape-design/components/segmented-control';
-import Slider from '@cloudscape-design/components/slider';
 import Select from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
+import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table from '@cloudscape-design/components/table';
 import Textarea from '@cloudscape-design/components/textarea';
 import Tiles from '@cloudscape-design/components/tiles';
@@ -26,37 +26,20 @@ import Toggle from '@cloudscape-design/components/toggle';
 import type { PdfFieldName, PdfFieldRule, PdfLayout, PdfLayoutInput, PdfLayoutSpec, PdfSampleFile, PdfSampleResult, StatementParserKind } from '../../../shared/types';
 import { ApiError, api, toSampleFiles } from '../api/client';
 import { useApp } from '../context/AppContext';
+import { BREAKPOINTS, useMediaQuery } from '../hooks/useMediaQuery';
 import { errorMessage, formatMoney, pluralize } from '../utils/format';
 import { EmptyState } from './common';
+import type { Parity } from './PdfPreview';
+
+/** The page preview, with pdf.js: loaded only once the editor has a sample to show. */
+const PdfPreview = lazy(() => import('./PdfPreview'));
 
 /** Server limits (backend-api/src/services/statements/pdf-layouts.ts). */
 export const PDF_LAYOUT_LIMITS = { name: 200, description: 1_000, label: 200, labels: 10, rules: 20, stops: 30, samples: 5 } as const;
 /** The JSON body limit is 10 MB and base64 adds a third, so samples are capped below that. */
 const MAX_SAMPLE_BYTES = 7 * 1024 * 1024;
-/** Text grid rows shown per sample; statements are a few pages, this only guards against huge files. */
-const GRID_ROW_LIMIT = 1_000;
-/**
- * Text grid scale: screen pixels per PDF point. Columns keep the page grid's proportions at any scale; a
- * larger one just gives their text more room. Remembered in this browser.
- */
-const GRID_SCALE = { min: 1, max: 5, step: 0.25, initial: 2.5, storageKey: 'parsimony.pdfGridScale' } as const;
-
-function useGridScale(): [number, (scale: number) => void] {
-  const [scale, setScale] = useState<number>(() => {
-    const stored = Number(localStorage.getItem(GRID_SCALE.storageKey));
-    return stored >= GRID_SCALE.min && stored <= GRID_SCALE.max ? stored : GRID_SCALE.initial;
-  });
-  const set = (v: number) => {
-    setScale(v);
-    localStorage.setItem(GRID_SCALE.storageKey, String(v));
-  };
-  return [scale, set];
-}
-const MIN_COLUMN_PX = 24;
-/** The last column runs to the page's right edge (US Letter is 612 points wide). */
-const PAGE_WIDTH_PT = 612;
-/** How long after the last column resize the test reruns. */
-const RETEST_DELAY_MS = 300;
+/** How long after the last change to the layout (a dragged boundary, a field) the samples are read again. */
+const RETEST_DELAY_MS = 500;
 
 export const KIND_LABELS: Record<StatementParserKind, string> = { bank: 'Bank account', card: 'Credit card' };
 
@@ -85,7 +68,7 @@ export const DEFAULT_PDF_LAYOUT_SPEC: PdfLayoutSpec = {
 
 const NEW_LAYOUT: PdfLayoutInput = { name: '', description: '', spec: DEFAULT_PDF_LAYOUT_SPEC };
 
-/** Column roles, one-based, for the transactions summary and the text grid headers. */
+/** Column roles by zero-based column, for the transactions summary and the page preview's column titles. */
 export function columnRoles(spec: PdfLayoutSpec): Map<number, string> {
   const t = spec.transactions;
   const roles = new Map<number, string>();
@@ -317,36 +300,18 @@ function sampleFilesError(files: File[]): string | undefined {
 
 // ---------- sample results ----------
 
-/** The page grid's current boundaries, as the editor holds them (null: not a valid list). */
-interface CurrentStops {
-  odd: number[] | null;
-  even: number[] | null;
-  same: boolean;
-}
-
-type Parity = 'odd' | 'even';
-
-function SampleResultView({
-  spec,
-  sample,
-  roles,
-  stops,
-  scale,
-  onScaleChange,
-  onStopChange,
-}: {
-  spec: PdfLayoutSpec;
-  sample: PdfSampleResult;
-  roles: Map<number, string>;
-  stops: CurrentStops;
-  scale: number;
-  onScaleChange: (scale: number) => void;
-  onStopChange: (parity: Parity, index: number, x: number) => void;
-}) {
+/** What the layout read from one sample: warnings, the period and fields, and the transactions. */
+function SampleResultView({ spec, sample, stale }: { spec: PdfLayoutSpec; sample: PdfSampleResult; stale: boolean }) {
   const transactions = sample.transactions.map((t, i) => ({ i, ...t }));
   const foundFields = FIELD_NAMES.filter((f) => sample.fields[f] !== undefined);
   return (
-    <Container header={<Header variant="h3">{sample.fileName}</Header>}>
+    <Container
+      header={
+        <Header variant="h2" description={stale ? 'Reading the sample again with the changed layout…' : `Read from ${sample.fileName} with the layout as it is now.`}>
+          Results
+        </Header>
+      }
+    >
       <SpaceBetween size="m">
         {sample.warnings.length > 0 && (
           <Alert type="warning" header={pluralize(sample.warnings.length, 'warning')}>
@@ -390,157 +355,21 @@ function SampleResultView({
           }
           items={transactions}
           trackBy="i"
-          empty={<EmptyState title="No transactions found" subtitle="Check the columns, the date format and the page grid against the text grid below." />}
+          wrapLines
+          loading={stale && transactions.length === 0}
+          loadingText="Reading the sample"
+          empty={<EmptyState title="No transactions found" subtitle="Check the columns, the date format and the page grid against the page preview." />}
           columnDefinitions={[
+            // Fits beside the layout fields on a wide screen: long descriptions wrap (the other columns have room).
             { id: 'date', header: 'Date', cell: (t) => t.date, width: 120 },
-            { id: 'description', header: 'Description', cell: (t) => t.description },
-            { id: 'debit', header: 'Debit', cell: (t) => (t.debit === null ? '' : formatMoney(t.debit)), width: 120 },
-            { id: 'credit', header: 'Credit', cell: (t) => (t.credit === null ? '' : formatMoney(t.credit)), width: 120 },
-            ...(spec.kind === 'bank' ? [{ id: 'account', header: 'Account number', cell: (t: (typeof transactions)[number]) => t.accountNumber ?? '', width: 160 }] : []),
+            { id: 'description', header: 'Description', cell: (t) => t.description, minWidth: 160 },
+            { id: 'debit', header: 'Debit', cell: (t) => (t.debit === null ? '' : formatMoney(t.debit)), width: 104 },
+            { id: 'credit', header: 'Credit', cell: (t) => (t.credit === null ? '' : formatMoney(t.credit)), width: 104 },
+            ...(spec.kind === 'bank' ? [{ id: 'account', header: 'Account', cell: (t: (typeof transactions)[number]) => t.accountNumber ?? '', width: 160 }] : []),
           ]}
         />
-        <ExpandableSection
-          defaultExpanded
-          headerText="Text grid"
-          headerDescription="The statement's text as the page grid cuts it into rows and columns. Drag a column's right edge to move that boundary; the test reruns as you go."
-        >
-          <GridPreview sample={sample} roles={roles} stops={stops} scale={scale} onScaleChange={onScaleChange} onStopChange={onStopChange} />
-        </ExpandableSection>
       </SpaceBetween>
     </Container>
-  );
-}
-
-/**
- * The text grid of a test, one page parity at a time, with each column as wide as the space its boundaries
- * give it. Resizing a column moves the boundary at its right edge (only that one), which the editor applies
- * to the page grid and re-tests with.
- */
-function GridPreview({
-  sample,
-  roles,
-  stops,
-  scale,
-  onScaleChange,
-  onStopChange,
-}: {
-  sample: PdfSampleResult;
-  roles: Map<number, string>;
-  stops: CurrentStops;
-  /** Screen pixels per PDF point. */
-  scale: number;
-  onScaleChange: (scale: number) => void;
-  onStopChange: (parity: Parity, index: number, x: number) => void;
-}) {
-  const hasOdd = sample.grid.some((r) => r.page % 2 === 1);
-  const hasEven = sample.grid.some((r) => r.page % 2 === 0);
-  const [chosen, setChosen] = useState<Parity>('odd');
-  /** Odd and even pages are shown apart only when they have boundaries of their own. */
-  const apart = !stops.same && hasOdd && hasEven;
-  const parity: Parity = apart ? chosen : hasOdd || !hasEven ? 'odd' : 'even';
-  const boundaries = (parity === 'even' && !stops.same ? stops.even : stops.odd) ?? [];
-  // Bumped to drop the table's own widths when a resize doesn't move a boundary (e.g. the last column).
-  const [reset, setReset] = useState(0);
-
-  const all = sample.grid.map((r, i) => ({ i, ...r })).filter((r) => !apart || r.page % 2 === (parity === 'odd' ? 1 : 0));
-  const rows = all.slice(0, GRID_ROW_LIMIT);
-  const count = Math.max(boundaries.length + 1, ...rows.map((r) => r.cells.length));
-  /** A column's extent in points, when the boundaries define it. */
-  const extent = (c: number): [number, number] | null => {
-    if (c > boundaries.length) return null;
-    const lo = c === 0 ? 0 : boundaries[c - 1];
-    return [lo, c < boundaries.length ? boundaries[c] : Math.max(lo + 60, PAGE_WIDTH_PT)];
-  };
-  const widthOf = (c: number) => {
-    const e = extent(c);
-    return e ? Math.max(MIN_COLUMN_PX, Math.round((e[1] - e[0]) * scale)) : 100;
-  };
-
-  const resized = (widths: readonly number[]) => {
-    const grid = widths.slice(1); // the first column is the page number
-    const c = grid.findIndex((w, i) => Math.abs(w - widthOf(i)) > 1);
-    if (c < 0 || c >= boundaries.length) return setReset((n) => n + 1);
-    const lo = c === 0 ? 0 : boundaries[c - 1];
-    const hi = c + 1 < boundaries.length ? boundaries[c + 1] : 10_000;
-    // Keep the boundaries in order: at least a point from the neighbouring ones.
-    const x = Math.round(Math.min(hi - 1, Math.max(lo + 1, lo + grid[c] / scale)) * 10) / 10;
-    if (x === boundaries[c]) return setReset((n) => n + 1);
-    onStopChange(parity, c, x);
-  };
-
-  return (
-    <SpaceBetween size="s">
-      <ColumnLayout columns={2}>
-        <FormField
-          label="Column scale"
-          description="Screen pixels per point of the PDF. Columns keep the page grid's proportions; a larger scale gives their text more room."
-        >
-          <Slider
-            value={scale}
-            min={GRID_SCALE.min}
-            max={GRID_SCALE.max}
-            step={GRID_SCALE.step}
-            referenceValues={[2, 3, 4]}
-            valueFormatter={(v) => `${v} px/pt`}
-            onChange={(e) => onScaleChange(e.detail.value)}
-            ariaLabel="Column scale"
-          />
-        </FormField>
-      </ColumnLayout>
-      {apart && (
-        <SegmentedControl
-          label="Pages"
-          selectedId={parity}
-          onChange={(e) => setChosen(e.detail.selectedId as Parity)}
-          options={[
-            { id: 'odd', text: 'Odd pages' },
-            { id: 'even', text: 'Even pages' },
-          ]}
-        />
-      )}
-      {all.length > rows.length && <Box color="text-body-secondary">Showing the first {rows.length} of {all.length} rows.</Box>}
-      {boundaries.length === 0 && stops[parity === 'even' && !stops.same ? 'even' : 'odd'] === null && (
-        <Box color="text-status-error">Fix the column boundaries above to resize the columns here.</Box>
-      )}
-      <Table
-        // Remounted when the boundaries change, so every column takes the width they now give it.
-        key={`${parity}:${boundaries.join(',')}:${scale}:${reset}`}
-        variant="embedded"
-        resizableColumns
-        wrapLines={false}
-        onColumnWidthsChange={(e) => resized(e.detail.widths)}
-        items={rows}
-        trackBy="i"
-        empty={<EmptyState title="No text" subtitle="The PDF has no text to read. Scanned statements can't be read." />}
-        columnDefinitions={[
-          { id: 'page', header: 'Page', cell: (r) => `${r.page} (${r.page % 2 ? 'odd' : 'even'})`, width: 100, minWidth: 100 },
-          ...Array.from({ length: count }, (_, c) => {
-            const e = extent(c);
-            return {
-              id: `c${c}`,
-              width: widthOf(c),
-              minWidth: MIN_COLUMN_PX,
-              header: (
-                <span title={e ? `${e[0]} to ${c < boundaries.length ? e[1] : 'the page edge'} points` : undefined}>
-                  {c + 1}
-                  {roles.has(c) && (
-                    <Box variant="small" display="block">
-                      {roles.get(c)}
-                    </Box>
-                  )}
-                  {e && (
-                    <Box variant="small" display="block" color="text-body-secondary">
-                      {e[0]}–{c < boundaries.length ? e[1] : ''}
-                    </Box>
-                  )}
-                </span>
-              ),
-              cell: (r: (typeof rows)[number]) => r.cells[c] ?? '',
-            };
-          }),
-        ]}
-      />
-    </SpaceBetween>
   );
 }
 
@@ -590,18 +419,17 @@ export function PdfLayoutEditor({ initial, editingId, startWith, onCancel, onSav
   const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string>();
   const [saving, setSaving] = useState(false);
-  /** Test (or analysis) results, with the spec that produced them. */
-  const [results, setResults] = useState<{ spec: PdfLayoutSpec; samples: PdfSampleResult[] } | null>(null);
+  /** Test (or analysis) results: the spec that produced them (and its JSON as the draft gives it), and the files read. */
+  const [results, setResults] = useState<{ key: string; spec: PdfLayoutSpec; files: File[]; samples: PdfSampleResult[] } | null>(null);
   const [testing, setTesting] = useState(false);
   const [testError, setTestError] = useState<string>();
-  /** The pending re-test after a column resize, and the latest test (older answers are dropped). */
-  const retestTimer = useRef<number | undefined>(undefined);
+  /** The sample shown in the preview, by index into `files`. */
+  const [shown, setShown] = useState(0);
+  /** The latest test (older answers are dropped). */
   const testSeq = useRef(0);
-  /** The text grids' scale, shared by every sample. */
-  const [gridScale, setGridScale] = useGridScale();
   /** The samples, base64-encoded once per selection rather than on every re-test. */
   const encoded = useRef<{ files: File[]; data: Promise<PdfSampleFile[]> } | null>(null);
-  useEffect(() => () => window.clearTimeout(retestTimer.current), []);
+  const wide = useMediaQuery(BREAKPOINTS.wide);
 
   const sampleFiles = () => {
     if (encoded.current?.files !== files) encoded.current = { files, data: toSampleFiles(files) };
@@ -622,6 +450,10 @@ export function PdfLayoutEditor({ initial, editingId, startWith, onCancel, onSav
   };
   const filesError = sampleFilesError(files);
   const cells = cellCount(d);
+  /** The layout as JSON, when it can be tested (null: its fields have errors). */
+  const specKey = Object.keys(clientErrors).some((k) => k.startsWith('spec.')) ? null : JSON.stringify(toSpec(d));
+  /** The results are for the layout and the samples as they are now. */
+  const upToDate = results !== null && results.files === files && results.key === specKey;
 
   const applyServerErrors = (e: unknown) => {
     const fields = serverFieldErrors(e);
@@ -638,9 +470,10 @@ export function PdfLayoutEditor({ initial, editingId, startWith, onCancel, onSav
     setStartError(undefined);
     try {
       const a = await api.pdfLayouts.analyze({ files: await sampleFiles(), ...(kindHint === 'detect' ? {} : { kind: kindHint }) });
-      setD(toDraft({ name: a.suggestedName.slice(0, PDF_LAYOUT_LIMITS.name), description: '', spec: a.spec }));
+      const draft = toDraft({ name: a.suggestedName.slice(0, PDF_LAYOUT_LIMITS.name), description: '', spec: a.spec });
+      setD(draft);
       setNotes(a.notes);
-      setResults({ spec: a.spec, samples: a.samples });
+      setResults({ key: JSON.stringify(toSpec(draft)), spec: a.spec, files, samples: a.samples });
       setStep('edit');
     } catch (e) {
       setStartError(errorMessage(e));
@@ -649,24 +482,15 @@ export function PdfLayoutEditor({ initial, editingId, startWith, onCancel, onSav
     }
   };
 
-  /** Tests `draft` against the samples. `auto` (after a column resize): quietly skipped when it can't run. */
-  const runTest = async (draft: Draft = d, auto = false) => {
-    window.clearTimeout(retestTimer.current);
-    if (!auto) setTestError(undefined);
-    if (!files.length) return auto || setTestError('Add at least one sample PDF.');
-    if (filesError) return;
-    if (Object.keys(validate(draft)).some((k) => k.startsWith('spec.'))) {
-      if (auto) return;
-      if (submitted === 'none') setSubmitted('spec');
-      return setTestError('Fix the highlighted fields before testing.');
-    }
-    const spec = toSpec(draft);
+  /** Reads the samples with `spec` (`key`: its JSON). */
+  const test = async (spec: PdfLayoutSpec, key: string) => {
+    const tested = files;
     const seq = ++testSeq.current;
     setTesting(true);
     try {
       const samples = await api.pdfLayouts.test({ spec, files: await sampleFiles() });
       if (seq !== testSeq.current) return;
-      setResults({ spec, samples });
+      setResults({ key, spec, files: tested, samples });
       setTestError(undefined);
     } catch (e) {
       if (seq === testSeq.current) setTestError(applyServerErrors(e));
@@ -675,16 +499,36 @@ export function PdfLayoutEditor({ initial, editingId, startWith, onCancel, onSav
     }
   };
 
-  /** A column resized in the text grid: move that boundary now, and re-test once resizing pauses. */
+  /** The "Read again" button: like the automatic test, but says why it can't run. */
+  const runTest = () => {
+    setTestError(undefined);
+    if (!files.length) return setTestError('Add at least one sample PDF.');
+    if (filesError) return;
+    if (specKey === null) {
+      if (submitted === 'none') setSubmitted('spec');
+      return setTestError('Fix the highlighted fields before testing.');
+    }
+    void test(toSpec(d), specKey);
+  };
+
+  // Whenever the layout (a dragged boundary, any field) or the samples change, read the samples again once
+  // the changes pause. Only a layout without errors is tested; the results stay until the next test.
+  const latestTest = useRef(test);
+  useEffect(() => {
+    latestTest.current = test;
+  });
+  useEffect(() => {
+    if (step !== 'edit' || specKey === null || !files.length || filesError || upToDate) return;
+    const timer = window.setTimeout(() => void latestTest.current(JSON.parse(specKey) as PdfLayoutSpec, specKey), RETEST_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [step, specKey, files, filesError, upToDate]);
+
+  /** A boundary dragged in the preview: the layout changes, and the samples are read again (above). */
   const moveStop = (parity: Parity, index: number, x: number) => {
     const key = parity === 'even' && !d.sameStops ? 'evenStops' : 'oddStops';
     const stops = parseStops(d[key]) ?? [];
     stops[index] = x;
-    const next = { ...d, [key]: stops.join(', ') };
-    setD(next);
-    setServerErrors({});
-    window.clearTimeout(retestTimer.current);
-    retestTimer.current = window.setTimeout(() => void runTest(next, true), RETEST_DELAY_MS);
+    set({ [key]: stops.join(', ') });
   };
 
   const save = async () => {
@@ -897,6 +741,310 @@ export function PdfLayoutEditor({ initial, editingId, startWith, onCancel, onSav
     />
   );
 
+  const fieldsSection = (
+    <SpaceBetween size="l">
+      <Container header={<Header variant="h2">Basics</Header>}>
+        <SpaceBetween size="l">
+          <ColumnLayout columns={2}>
+            <FormField label="Name" errorText={err('name')}>
+              <Input
+                value={d.name}
+                onChange={(e) => set({ name: e.detail.value })}
+                placeholder="e.g. Example Bank chequing statement"
+                nativeInputAttributes={{ maxLength: PDF_LAYOUT_LIMITS.name }}
+              />
+            </FormField>
+            <FormField label="Description" constraintText="Optional" errorText={err('description')}>
+              <Input value={d.description} onChange={(e) => set({ description: e.detail.value })} nativeInputAttributes={{ maxLength: PDF_LAYOUT_LIMITS.description }} />
+            </FormField>
+          </ColumnLayout>
+          <FormField label="Statement kind" stretch>
+            <Tiles
+              value={d.kind}
+              onChange={(e) => set({ kind: e.detail.value as StatementParserKind })}
+              columns={2}
+              items={[
+                {
+                  value: 'bank',
+                  label: 'Bank account',
+                  description: "Rows carry the statement's account number. Money in becomes a deposit and money out an expense.",
+                },
+                {
+                  value: 'card',
+                  label: 'Credit card',
+                  description: 'One account per file. Rows are expenses, credits are refunds, and card payments are skipped.',
+                },
+              ]}
+            />
+          </FormField>
+        </SpaceBetween>
+      </Container>
+
+      <Container
+        header={
+          <Header variant="h2" description="Column boundaries are x positions in points (72 per inch), from left to right. Or drag the dashed lines in the sample's page preview.">
+            Page grid
+          </Header>
+        }
+      >
+        <SpaceBetween size="l">
+          <ColumnLayout columns={2}>
+            <FormField
+              label={d.sameStops ? 'Column boundaries' : 'Odd-page column boundaries'}
+              constraintText={cells !== null ? `Rows are cut into ${pluralize(cells, 'column')}.` : undefined}
+              errorText={err('spec.grid.oddPages', true) ?? (d.sameStops ? err('spec.grid.evenPages', true) : undefined)}
+            >
+              <Input value={d.oddStops} onChange={(e) => set({ oddStops: e.detail.value })} placeholder="e.g. 80, 300, 400, 500" />
+            </FormField>
+            {!d.sameStops && (
+              <FormField label="Even-page column boundaries" errorText={err('spec.grid.evenPages', true)}>
+                <Input value={d.evenStops} onChange={(e) => set({ evenStops: e.detail.value })} placeholder="e.g. 70, 290, 390, 490" />
+              </FormField>
+            )}
+          </ColumnLayout>
+          <Toggle checked={d.sameStops} onChange={(e) => set({ sameStops: e.detail.checked, ...(e.detail.checked ? {} : { evenStops: d.oddStops }) })}>
+            Even pages use the same boundaries
+          </Toggle>
+          <ColumnLayout columns={2}>
+            <FormField label="Row band height" constraintText="Lines whose bottoms fall in the same band of this many points form one row." errorText={err('spec.grid.rowSnap')}>
+              <Input type="number" inputMode="decimal" value={d.rowSnap} onChange={(e) => set({ rowSnap: e.detail.value })} />
+            </FormField>
+            <FormField
+              label="Characters to remove"
+              constraintText="Optional. Removed from the text before it is read, e.g. thousands separators and currency signs."
+              errorText={err('spec.stripCharacters')}
+            >
+              <Input value={d.stripCharacters} onChange={(e) => set({ stripCharacters: e.detail.value })} placeholder=",$" nativeInputAttributes={{ maxLength: 20 }} />
+            </FormField>
+          </ColumnLayout>
+        </SpaceBetween>
+      </Container>
+
+      <Container
+        header={
+          <Header variant="h2" description='Read from a line like "Statement from Dec 15 to Jan 14 2026". Needed when transaction dates have no year.'>
+            Statement period
+          </Header>
+        }
+      >
+        <SpaceBetween size="l">
+          <FormField errorText={err('spec.period')}>
+            <Toggle checked={d.hasPeriod} onChange={(e) => set({ hasPeriod: e.detail.checked })}>
+              Statements show their period
+            </Toggle>
+          </FormField>
+          {d.hasPeriod && (
+            <ColumnLayout columns={3}>
+              <FormField label="Text before the dates" constraintText="Optional" errorText={err('spec.period.prefix')}>
+                <Input
+                  value={d.periodPrefix}
+                  onChange={(e) => set({ periodPrefix: e.detail.value })}
+                  placeholder="e.g. Statement from"
+                  nativeInputAttributes={{ maxLength: PDF_LAYOUT_LIMITS.label }}
+                />
+              </FormField>
+              <FormField label="Word between the dates" errorText={err('spec.period.separator')}>
+                <Input
+                  value={d.periodSeparator}
+                  onChange={(e) => set({ periodSeparator: e.detail.value })}
+                  placeholder="e.g. to"
+                  nativeInputAttributes={{ maxLength: PDF_LAYOUT_LIMITS.label }}
+                />
+              </FormField>
+              <FormField
+                label="Date format"
+                constraintText="With the year. The start date may leave it out."
+                errorText={err('spec.period.dateFormat')}
+              >
+                <Input value={d.periodDateFormat} onChange={(e) => set({ periodDateFormat: e.detail.value })} placeholder="e.g. %B %d %Y" nativeInputAttributes={{ maxLength: 100 }} />
+              </FormField>
+            </ColumnLayout>
+          )}
+        </SpaceBetween>
+      </Container>
+
+      <Container header={<Header variant="h2" description="Count columns from 1, as numbered in the page preview.">Transactions</Header>}>
+        <SpaceBetween size="l">
+          <ColumnLayout columns={2}>
+            {columnInput('spec.transactions.dateColumn', 'Date column', d.dateColumn, (v) => set({ dateColumn: v }))}
+            <FormField
+              label="Date format"
+              constraintText="%d day, %b month name (Jan), %B full month name, %m month number, %Y year. Without a year, dates take the statement period's year."
+              errorText={err('spec.transactions.dateFormat')}
+            >
+              <Input value={d.dateFormat} onChange={(e) => set({ dateFormat: e.detail.value })} placeholder="e.g. %b %d" nativeInputAttributes={{ maxLength: 100 }} />
+            </FormField>
+            {columnInput('spec.transactions.descriptionColumn', 'Description column', d.descriptionColumn, (v) => set({ descriptionColumn: v }))}
+          </ColumnLayout>
+          <FormField label="Amounts">
+            <RadioGroup
+              value={d.amountStyle}
+              onChange={(e) => set({ amountStyle: e.detail.value as Draft['amountStyle'] })}
+              items={[
+                { value: 'split', label: 'Separate debit and credit columns' },
+                { value: 'signed', label: 'One signed amount column' },
+              ]}
+            />
+          </FormField>
+          {d.amountStyle === 'split' ? (
+            <ColumnLayout columns={2}>
+              {columnInput('spec.transactions.amounts.debitColumn', 'Debit column', d.debitColumn, (v) => set({ debitColumn: v }), 'Money out: withdrawals or charges.')}
+              {columnInput('spec.transactions.amounts.creditColumn', 'Credit column', d.creditColumn, (v) => set({ creditColumn: v }), 'Money in: deposits, payments or refunds.')}
+            </ColumnLayout>
+          ) : (
+            <ColumnLayout columns={2}>
+              {columnInput('spec.transactions.amounts.column', 'Amount column', d.signedColumn, (v) => set({ signedColumn: v }))}
+              <FormField label="Positive amounts are">
+                <SegmentedControl
+                  selectedId={d.positive}
+                  onChange={(e) => set({ positive: e.detail.selectedId as Draft['positive'] })}
+                  options={[
+                    { id: 'debit', text: 'Debits' },
+                    { id: 'credit', text: 'Credits' },
+                  ]}
+                />
+              </FormField>
+            </ColumnLayout>
+          )}
+          <FormField label="Rows" stretch>
+            <Tiles
+              value={d.rowStyle}
+              onChange={(e) => set({ rowStyle: e.detail.value as Draft['rowStyle'] })}
+              columns={2}
+              items={[
+                {
+                  value: 'everyRow',
+                  label: 'Every transaction has its own date',
+                  description: 'The description may continue on the lines below. Lines after the amount are ignored, unless descriptions continue below the amount.',
+                },
+                {
+                  value: 'dayGroups',
+                  label: "A date starts a day's transactions",
+                  description: 'Transactions without a date share the one above. Description lines are held until the line with the amount.',
+                },
+              ]}
+            />
+          </FormField>
+          {d.rowStyle === 'everyRow' && (
+            <FormField errorText={err('spec.transactions.descriptionAfterAmount')}>
+              <Checkbox
+                checked={d.descriptionAfterAmount}
+                onChange={(e) => set({ descriptionAfterAmount: e.detail.checked })}
+                description="For statements that print the amount on a transaction's first line and its details on the lines below. Those lines are joined to it up to the next date, a total or the end of the page. Leave off when the lines below are reference numbers."
+              >
+                Description continues below the amount
+              </Checkbox>
+            </FormField>
+          )}
+          <FormField errorText={err('spec.transactions.splitMergedDates')}>
+            <Checkbox
+              checked={d.splitMergedDates}
+              onChange={(e) => set({ splitMergedDates: e.detail.checked })}
+              description="When a date and its description are printed as one piece of text, the date is split back out using the date format."
+            >
+              Split dates that ran into the description
+            </Checkbox>
+          </FormField>
+        </SpaceBetween>
+      </Container>
+
+      <Container
+        header={
+          <Header
+            variant="h2"
+            counter={`(${d.fields.length})`}
+            description="Values read next to a label: the last non-empty cell of a row whose label matches. Totals are checked against the transactions found."
+          >
+            Statement fields
+          </Header>
+        }
+      >
+        {fieldsRules}
+      </Container>
+    </SpaceBetween>
+  );
+
+  const shownIndex = Math.min(shown, Math.max(files.length - 1, 0));
+  const shownFile = files[shownIndex] as File | undefined;
+  /** The last result for the file shown (its rows place the highlights), even while a newer test runs. */
+  const shownSample = results && results.files === files ? (results.samples[shownIndex] ?? null) : null;
+  const roles = columnRoles(toSpec(d));
+  const validStops = (v: string) => (stopsError(v) ? null : parseStops(v));
+  const specHasErrors = specKey === null;
+
+  const previewSection = (
+    <SpaceBetween size="l">
+      <Container
+        header={
+          <Header
+            variant="h2"
+            description="Drag a dashed line to move a column boundary. The samples are read again after every change to the layout; they are only read for this and never stored."
+            actions={
+              <SpaceBetween direction="horizontal" size="xs" alignItems="center">
+                {testing && <StatusIndicator type="loading">Reading</StatusIndicator>}
+                <Button onClick={runTest} disabled={testing}>
+                  Read again
+                </Button>
+              </SpaceBetween>
+            }
+          >
+            Sample statement
+          </Header>
+        }
+      >
+        <SpaceBetween size="m">
+          <SampleUpload
+            files={files}
+            onChange={(f) => {
+              setFiles(f);
+              setTestError(undefined);
+            }}
+            errorText={filesError}
+          />
+          {files.length > 1 && (
+            <FormField label="Sample shown">
+              <Select
+                selectedOption={{ value: String(shownIndex), label: files[shownIndex]?.name }}
+                options={files.map((f, i) => ({ value: String(i), label: f.name }))}
+                onChange={(e) => setShown(Number(e.detail.selectedOption.value))}
+              />
+            </FormField>
+          )}
+          {testError && <Alert type="error">{testError}</Alert>}
+          {specHasErrors && files.length > 0 && (
+            <Alert
+              type="warning"
+              action={
+                submitted === 'none' ? (
+                  <Button onClick={() => setSubmitted('spec')}>Show the problems</Button>
+                ) : undefined
+              }
+            >
+              The layout has errors, so the sample isn’t read again until they’re fixed. The preview shows the last result.
+            </Alert>
+          )}
+          {shownFile ? (
+            <Suspense fallback={<StatusIndicator type="loading">Loading the PDF viewer</StatusIndicator>}>
+              <PdfPreview
+                // Another file starts the preview over (first page, its own size).
+                key={`${shownIndex}:${shownFile.name}:${shownFile.size}:${shownFile.lastModified}`}
+                file={shownFile}
+                sample={shownSample}
+                stops={{ odd: validStops(d.oddStops), even: validStops(evenStopsOf(d)) }}
+                sameStops={d.sameStops}
+                columnRole={(c) => roles.get(c)}
+                onStopChange={moveStop}
+              />
+            </Suspense>
+          ) : (
+            <EmptyState title="No sample" subtitle="Add a sample PDF statement to see its pages here, with the layout's columns over them." />
+          )}
+        </SpaceBetween>
+      </Container>
+      {shownSample && results && <SampleResultView spec={results.spec} sample={shownSample} stale={!upToDate && !specHasErrors} />}
+    </SpaceBetween>
+  );
+
   const editStep = (
     <Form errorText={formError} actions={actions}>
       <SpaceBetween size="l">
@@ -909,269 +1057,29 @@ export function PdfLayoutEditor({ initial, editingId, startWith, onCancel, onSav
             </SpaceBetween>
           </Alert>
         )}
-
-        <Container header={<Header variant="h2">Basics</Header>}>
-          <SpaceBetween size="l">
-            <ColumnLayout columns={2}>
-              <FormField label="Name" errorText={err('name')}>
-                <Input
-                  value={d.name}
-                  onChange={(e) => set({ name: e.detail.value })}
-                  placeholder="e.g. Example Bank chequing statement"
-                  nativeInputAttributes={{ maxLength: PDF_LAYOUT_LIMITS.name }}
-                />
-              </FormField>
-              <FormField label="Description" constraintText="Optional" errorText={err('description')}>
-                <Input value={d.description} onChange={(e) => set({ description: e.detail.value })} nativeInputAttributes={{ maxLength: PDF_LAYOUT_LIMITS.description }} />
-              </FormField>
-            </ColumnLayout>
-            <FormField label="Statement kind" stretch>
-              <Tiles
-                value={d.kind}
-                onChange={(e) => set({ kind: e.detail.value as StatementParserKind })}
-                columns={2}
-                items={[
-                  {
-                    value: 'bank',
-                    label: 'Bank account',
-                    description: "Rows carry the statement's account number. Money in becomes a deposit and money out an expense.",
-                  },
-                  {
-                    value: 'card',
-                    label: 'Credit card',
-                    description: 'One account per file. Rows are expenses, credits are refunds, and card payments are skipped.',
-                  },
-                ]}
-              />
-            </FormField>
-          </SpaceBetween>
-        </Container>
-
-        <Container
-          header={
-            <Header variant="h2" description="Column boundaries are x positions in points (72 per inch), from left to right. Or drag the column edges in a test's text grid.">
-              Page grid
-            </Header>
-          }
-        >
-          <SpaceBetween size="l">
-            <ColumnLayout columns={2}>
-              <FormField
-                label={d.sameStops ? 'Column boundaries' : 'Odd-page column boundaries'}
-                constraintText={cells !== null ? `Rows are cut into ${pluralize(cells, 'column')}.` : undefined}
-                errorText={err('spec.grid.oddPages', true) ?? (d.sameStops ? err('spec.grid.evenPages', true) : undefined)}
-              >
-                <Input value={d.oddStops} onChange={(e) => set({ oddStops: e.detail.value })} placeholder="e.g. 80, 300, 400, 500" />
-              </FormField>
-              {!d.sameStops && (
-                <FormField label="Even-page column boundaries" errorText={err('spec.grid.evenPages', true)}>
-                  <Input value={d.evenStops} onChange={(e) => set({ evenStops: e.detail.value })} placeholder="e.g. 70, 290, 390, 490" />
-                </FormField>
-              )}
-            </ColumnLayout>
-            <Toggle checked={d.sameStops} onChange={(e) => set({ sameStops: e.detail.checked, ...(e.detail.checked ? {} : { evenStops: d.oddStops }) })}>
-              Even pages use the same boundaries
-            </Toggle>
-            <ColumnLayout columns={2}>
-              <FormField label="Row band height" constraintText="Lines whose bottoms fall in the same band of this many points form one row." errorText={err('spec.grid.rowSnap')}>
-                <Input type="number" inputMode="decimal" value={d.rowSnap} onChange={(e) => set({ rowSnap: e.detail.value })} />
-              </FormField>
-              <FormField
-                label="Characters to remove"
-                constraintText="Optional. Removed from the text before it is read, e.g. thousands separators and currency signs."
-                errorText={err('spec.stripCharacters')}
-              >
-                <Input value={d.stripCharacters} onChange={(e) => set({ stripCharacters: e.detail.value })} placeholder=",$" nativeInputAttributes={{ maxLength: 20 }} />
-              </FormField>
-            </ColumnLayout>
-          </SpaceBetween>
-        </Container>
-
-        <Container
-          header={
-            <Header variant="h2" description='Read from a line like "Statement from Dec 15 to Jan 14 2026". Needed when transaction dates have no year.'>
-              Statement period
-            </Header>
-          }
-        >
-          <SpaceBetween size="l">
-            <FormField errorText={err('spec.period')}>
-              <Toggle checked={d.hasPeriod} onChange={(e) => set({ hasPeriod: e.detail.checked })}>
-                Statements show their period
-              </Toggle>
-            </FormField>
-            {d.hasPeriod && (
-              <ColumnLayout columns={3}>
-                <FormField label="Text before the dates" constraintText="Optional" errorText={err('spec.period.prefix')}>
-                  <Input
-                    value={d.periodPrefix}
-                    onChange={(e) => set({ periodPrefix: e.detail.value })}
-                    placeholder="e.g. Statement from"
-                    nativeInputAttributes={{ maxLength: PDF_LAYOUT_LIMITS.label }}
-                  />
-                </FormField>
-                <FormField label="Word between the dates" errorText={err('spec.period.separator')}>
-                  <Input
-                    value={d.periodSeparator}
-                    onChange={(e) => set({ periodSeparator: e.detail.value })}
-                    placeholder="e.g. to"
-                    nativeInputAttributes={{ maxLength: PDF_LAYOUT_LIMITS.label }}
-                  />
-                </FormField>
-                <FormField
-                  label="Date format"
-                  constraintText="With the year. The start date may leave it out."
-                  errorText={err('spec.period.dateFormat')}
-                >
-                  <Input value={d.periodDateFormat} onChange={(e) => set({ periodDateFormat: e.detail.value })} placeholder="e.g. %B %d %Y" nativeInputAttributes={{ maxLength: 100 }} />
-                </FormField>
-              </ColumnLayout>
-            )}
-          </SpaceBetween>
-        </Container>
-
-        <Container header={<Header variant="h2" description="Count columns from 1, as in the text grid.">Transactions</Header>}>
-          <SpaceBetween size="l">
-            <ColumnLayout columns={2}>
-              {columnInput('spec.transactions.dateColumn', 'Date column', d.dateColumn, (v) => set({ dateColumn: v }))}
-              <FormField
-                label="Date format"
-                constraintText="%d day, %b month name (Jan), %B full month name, %m month number, %Y year. Without a year, dates take the statement period's year."
-                errorText={err('spec.transactions.dateFormat')}
-              >
-                <Input value={d.dateFormat} onChange={(e) => set({ dateFormat: e.detail.value })} placeholder="e.g. %b %d" nativeInputAttributes={{ maxLength: 100 }} />
-              </FormField>
-              {columnInput('spec.transactions.descriptionColumn', 'Description column', d.descriptionColumn, (v) => set({ descriptionColumn: v }))}
-            </ColumnLayout>
-            <FormField label="Amounts">
-              <RadioGroup
-                value={d.amountStyle}
-                onChange={(e) => set({ amountStyle: e.detail.value as Draft['amountStyle'] })}
-                items={[
-                  { value: 'split', label: 'Separate debit and credit columns' },
-                  { value: 'signed', label: 'One signed amount column' },
-                ]}
-              />
-            </FormField>
-            {d.amountStyle === 'split' ? (
-              <ColumnLayout columns={2}>
-                {columnInput('spec.transactions.amounts.debitColumn', 'Debit column', d.debitColumn, (v) => set({ debitColumn: v }), 'Money out: withdrawals or charges.')}
-                {columnInput('spec.transactions.amounts.creditColumn', 'Credit column', d.creditColumn, (v) => set({ creditColumn: v }), 'Money in: deposits, payments or refunds.')}
-              </ColumnLayout>
-            ) : (
-              <ColumnLayout columns={2}>
-                {columnInput('spec.transactions.amounts.column', 'Amount column', d.signedColumn, (v) => set({ signedColumn: v }))}
-                <FormField label="Positive amounts are">
-                  <SegmentedControl
-                    selectedId={d.positive}
-                    onChange={(e) => set({ positive: e.detail.selectedId as Draft['positive'] })}
-                    options={[
-                      { id: 'debit', text: 'Debits' },
-                      { id: 'credit', text: 'Credits' },
-                    ]}
-                  />
-                </FormField>
-              </ColumnLayout>
-            )}
-            <FormField label="Rows" stretch>
-              <Tiles
-                value={d.rowStyle}
-                onChange={(e) => set({ rowStyle: e.detail.value as Draft['rowStyle'] })}
-                columns={2}
-                items={[
-                  {
-                    value: 'everyRow',
-                    label: 'Every transaction has its own date',
-                    description: 'The description may continue on the lines below. Lines after the amount are ignored, unless descriptions continue below the amount.',
-                  },
-                  {
-                    value: 'dayGroups',
-                    label: "A date starts a day's transactions",
-                    description: 'Transactions without a date share the one above. Description lines are held until the line with the amount.',
-                  },
-                ]}
-              />
-            </FormField>
-            {d.rowStyle === 'everyRow' && (
-              <FormField errorText={err('spec.transactions.descriptionAfterAmount')}>
-                <Checkbox
-                  checked={d.descriptionAfterAmount}
-                  onChange={(e) => set({ descriptionAfterAmount: e.detail.checked })}
-                  description="For statements that print the amount on a transaction's first line and its details on the lines below. Those lines are joined to it up to the next date, a total or the end of the page. Leave off when the lines below are reference numbers."
-                >
-                  Description continues below the amount
-                </Checkbox>
-              </FormField>
-            )}
-            <FormField errorText={err('spec.transactions.splitMergedDates')}>
-              <Checkbox
-                checked={d.splitMergedDates}
-                onChange={(e) => set({ splitMergedDates: e.detail.checked })}
-                description="When a date and its description are printed as one piece of text, the date is split back out using the date format."
-              >
-                Split dates that ran into the description
-              </Checkbox>
-            </FormField>
-          </SpaceBetween>
-        </Container>
-
-        <Container
-          header={
-            <Header
-              variant="h2"
-              counter={`(${d.fields.length})`}
-              description="Values read next to a label: the last non-empty cell of a row whose label matches. Totals are checked against the transactions found."
-            >
-              Statement fields
-            </Header>
-          }
-        >
-          {fieldsRules}
-        </Container>
-
-        <Container
-          header={
-            <Header
-              variant="h2"
-              description="Runs the layout as it is now, before saving, against sample statements. Samples are only read for the test and never stored."
-              actions={
-                <Button loading={testing} onClick={() => void runTest()}>
-                  Run test
-                </Button>
-              }
-            >
-              Test with a sample PDF
-            </Header>
-          }
-        >
-          <SpaceBetween size="l">
-            <SampleUpload
-              files={files}
-              onChange={(f) => {
-                setFiles(f);
-                setTestError(undefined);
-              }}
-              errorText={filesError}
+        {wide ? (
+          // Wide screens: the preview takes most of the width, with the layout's fields in a resizable panel
+          // beside it. Each side scrolls on its own, within a height that (scrolled to) leaves the top navigation
+          // and the form's buttons in view.
+          <div style={{ height: 'max(560px, calc(100vh - 170px))' }}>
+            <PanelLayout
+              panelPosition="side-end"
+              resizable
+              scrollable
+              defaultPanelSize={460}
+              minPanelSize={340}
+              maxPanelSize={900}
+              i18nStrings={{ resizeHandleAriaLabel: 'Resize the layout fields panel', resizeHandleTooltipText: 'Drag or select to resize' }}
+              mainContent={<div style={{ padding: 4 }}>{previewSection}</div>}
+              panelContent={<div style={{ padding: 4 }}>{fieldsSection}</div>}
             />
-            {testError && <Alert type="error">{testError}</Alert>}
-            {results && (
-              <SpaceBetween size="l">
-                {results.samples.map((s, i) => (
-                  <SampleResultView
-                    key={`${i}-${s.fileName}`}
-                    spec={results.spec}
-                    sample={s}
-                    roles={columnRoles(toSpec(d))}
-                    stops={{ odd: parseStops(d.oddStops), even: parseStops(evenStopsOf(d)), same: d.sameStops }}
-                    scale={gridScale}
-                    onScaleChange={setGridScale}
-                    onStopChange={moveStop}
-                  />
-                ))}
-              </SpaceBetween>
-            )}
-          </SpaceBetween>
-        </Container>
+          </div>
+        ) : (
+          <>
+            {fieldsSection}
+            {previewSection}
+          </>
+        )}
       </SpaceBetween>
     </Form>
   );
@@ -1185,7 +1093,7 @@ export function PdfLayoutEditor({ initial, editingId, startWith, onCancel, onSav
           description={
             step === 'start'
               ? 'Start from sample statements, or set the layout up by hand.'
-              : 'Everything needed to read one family of PDF statements. Test it against sample statements before saving.'
+              : 'Everything needed to read one family of PDF statements, checked against sample statements as you change it.'
           }
         >
           {editingId !== null ? `${title}: ${initial?.name ?? ''}` : title}

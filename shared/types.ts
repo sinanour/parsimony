@@ -418,10 +418,23 @@ export interface PdfSampleFile {
   data: string;
 }
 
+/** Where a grid row's text sits on its page: points from the page's top-left corner, as the page is displayed. */
+export interface PdfRowBox {
+  x0: number;
+  x1: number;
+  top: number;
+  bottom: number;
+}
+
+/** What a grid row was read as, besides transactions: the statement period, or one of the statement fields. */
+export type PdfRowRole = 'period' | PdfFieldName;
+
 export interface PdfSampleResult {
   fileName: string;
-  /** The text grid as the layout cuts it: one entry per row, with its page and cells. */
-  grid: { page: number; cells: string[] }[];
+  /** The text grid as the layout cuts it: one entry per row, with its page (one-based), cells and position. */
+  grid: { page: number; cells: string[]; box: PdfRowBox }[];
+  /** Rows that gave the statement period or a statement field's value, by index into `grid`. */
+  highlights: { row: number; role: PdfRowRole }[];
   /** Rows the layout extracted, in the row parser's column order. */
   transactions: { date: string; description: string; debit: number | null; credit: number | null; accountNumber: string | null }[];
   period: { start: string; end: string } | null;
