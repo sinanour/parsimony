@@ -1,6 +1,8 @@
 import type { Db } from '../../db';
+import { badRequest } from '../../http';
+import type { StatementFormat } from '../../../../shared/types';
 import { readCsv } from './csv';
-import { formatForFile } from './formats';
+import { formatForFile, getFormat } from './formats';
 import { parseRows, type ParsedRecord } from './parsers';
 import { runPdfLayout } from './pdf-engine';
 import { findLayout } from './pdf-layouts';
@@ -16,21 +18,35 @@ export interface StatementParseResult {
 export interface StatementParseOptions {
   /** The account chosen in the UI. */
   accountIdx?: number;
+  /** The statement format chosen in the UI, used instead of the one the file name selects. */
+  formatIdx?: number;
   /** For card statements when no account was chosen: the account whose statement file pattern matched. */
   defaultAccountIdx?: number;
   /** Parsing stops once more than this many records were found. */
   maxRecords?: number;
 }
 
-/** Parses a CSV or PDF statement with the statement format its file name selects. Nothing is written. */
+/** A format the user picked for a file: it must be active and read the file's type. */
+function chosenFormat(db: Db, formatIdx: number, fileName: string): StatementFormat {
+  const format = getFormat(db, formatIdx);
+  const ext = fileName.toLowerCase().endsWith('.pdf') ? 'pdf' : 'csv';
+  if (!format.isActive) throw badRequest(`The "${format.name}" statement format is inactive.`);
+  if (format.fileType !== ext) throw badRequest(`"${format.name}" reads ${format.fileType.toUpperCase()} statements, but ${fileName} is a ${ext.toUpperCase()} file.`);
+  return format;
+}
+
+/**
+ * Parses a CSV or PDF statement with the chosen statement format, or else the one its file name selects.
+ * Nothing is written.
+ */
 export async function parseStatementFile(db: Db, fileName: string, content: Buffer, opts: StatementParseOptions = {}): Promise<StatementParseResult> {
-  const format = formatForFile(db, fileName);
+  const format = opts.formatIdx !== undefined ? chosenFormat(db, opts.formatIdx, fileName) : formatForFile(db, fileName);
   if (!format) {
     return {
       formatName: null,
       records: [],
       unknownAccountNumbers: [],
-      warnings: [`No statement format matches "${fileName}". Add one under Statement formats, or rename the file so its name contains a format's pattern.`],
+      warnings: [`No statement format matches "${fileName}". Choose one, add one under Statement formats, or rename the file so its name contains a format's pattern.`],
     };
   }
 

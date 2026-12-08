@@ -38,7 +38,12 @@ const settingsSchema = z.object({
 export const statementFormatInput = z
   .object({
     name: z.string().trim().min(1, 'is required').max(200),
-    fileNamePattern: z.string().trim().min(2, 'needs at least 2 characters').max(200),
+    // Optional (empty for none); a pattern of one character would match nearly every file.
+    fileNamePattern: z
+      .string()
+      .trim()
+      .max(200)
+      .refine((p) => p.length !== 1, 'needs at least 2 characters, or none'),
     fileType: z.enum(['csv', 'pdf']),
     parser: z.enum(['card', 'bank']).nullable(),
     settings: settingsSchema.nullable(),
@@ -100,6 +105,7 @@ export function getFormat(db: Db, id: number): StatementFormat {
 }
 
 function assertPatternFree(db: Db, f: StatementFormatInput, id?: number) {
+  if (!f.fileNamePattern.trim()) return; // Any number of formats can go without a pattern.
   const clash = db.get<{ name: string }>(
     `SELECT name FROM statement_format WHERE file_type = ? AND lower(trim(file_name_pattern)) = lower(?) AND statement_format_idx IS NOT ?`,
     [f.fileType, f.fileNamePattern, id ?? null],
@@ -135,13 +141,16 @@ export function deleteFormat(db: Db, id: number): void {
   db.run('DELETE FROM statement_format WHERE statement_format_idx = ?', [id]);
 }
 
-/** The active format for a file: same file type, pattern contained in the name (ignoring case); the longest pattern wins. */
+/**
+ * The active format for a file: same file type, pattern contained in the name (ignoring case); the longest pattern wins.
+ * Formats without a pattern are never picked this way.
+ */
 export function formatForFile(db: Db, fileName: string): StatementFormat | undefined {
   const ext = fileName.toLowerCase().endsWith('.pdf') ? 'pdf' : 'csv';
   const name = fileName.toLowerCase();
   return db
     .all(
-      `SELECT * FROM statement_format WHERE is_active = 1 AND file_type = ?
+      `SELECT * FROM statement_format WHERE is_active = 1 AND file_type = ? AND trim(file_name_pattern) <> ''
        ORDER BY length(trim(file_name_pattern)) DESC, statement_format_idx`,
       [ext],
     )

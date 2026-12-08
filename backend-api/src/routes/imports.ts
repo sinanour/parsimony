@@ -37,8 +37,10 @@ export const importRoutes: RouteModule = (r, { db, config }) => {
       const header = req.headers['x-file-name'];
       const fileName = decodeURIComponent(Array.isArray(header) ? header[0] : (header ?? ''));
       if (!fileName) throw badRequest('Missing X-File-Name header');
-      const { accountIdx } = z.object({ accountIdx: z.coerce.number().int().positive().optional() }).parse(queryObject(query));
-      return parseStatement(db, fileName, rawBody ?? Buffer.alloc(0), accountIdx, maxRecords);
+      const { accountIdx, formatIdx } = z
+        .object({ accountIdx: z.coerce.number().int().positive().optional(), formatIdx: z.coerce.number().int().positive().optional() })
+        .parse(queryObject(query));
+      return parseStatement(db, fileName, rawBody ?? Buffer.alloc(0), { accountIdx, formatIdx, maxRecords });
     },
     { raw: true, limit: 'heavy' },
   );

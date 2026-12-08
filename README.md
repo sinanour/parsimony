@@ -193,15 +193,17 @@ npm run users -- --target you@your-server -- reset-password --email you@example.
 ## Statement imports
 
 The statement format is chosen from the uploaded file's name, using the formats under **Administration
-→ Statement formats** (when several patterns match, the longest wins). Built in: RBC (Visa and bank,
+→ Statement formats** (when several patterns match, the longest wins). If a file's name matches no
+pattern (e.g. a generic "statement.pdf"), the preview lets you pick the format to read it with. Built in: RBC (Visa and bank,
 CSV and PDF), CIBC, BMO, American Express, Citi, Capital One and Coast Capital. Built-in formats can
 be edited like any other.
 
-* **CSV statements**: create a format, give it a file-name pattern, say whether it's a credit card or
+* **CSV statements**: create a format, optionally give it a file-name pattern, say whether it's a credit card or
   bank account export, and map the columns (by position or by header title). A sample file can be
   previewed in the editor to find the column numbers.
-* **PDF statements**: create a format with a file-name pattern and choose the **PDF layout** that
+* **PDF statements**: create a format, optionally with a file-name pattern, and choose the **PDF layout** that
   reads it. Several formats can share one layout, e.g. personal and business cards from the same bank.
+* A format without a file-name pattern is never picked automatically; choose it on the import page.
 
 Many credit-card exports contain no account number. For those, either pick the account when
 importing, or set **Statement file name contains** on the account (e.g. `rbc personal visa`). Uploads
@@ -221,7 +223,8 @@ RBC Visa statements are built in.
 to 5 statements of the same kind (several months from the same account work best). Parsimony works
 out whether they are bank or credit-card statements, the column boundaries on odd and even pages,
 the date format, which columns hold the description, debits and credits (or one signed amount), how
-rows are grouped, the statement period, and the account number and totals. A total is only proposed
+rows are grouped, the statement period, the account number (or each account's, when a statement holds
+several) and the totals. A total is only proposed
 when it matches the sum of the transactions found in every sample. Samples are read in memory and
 never stored.
 
@@ -241,6 +244,13 @@ screen the settings come first and the sample below them. Every part of the layo
 * **Transactions**: the date column and format, the description column, the amount columns, and the
   row style: either *every transaction has its own date*, or *a date starts a day's transactions*.
 * **Statement fields**: label rules that read the account number and the total debits and credits.
+* **Accounts**: for statements that hold several accounts (chequing, savings, a child's account…), each
+  under its own account number, the format of that number, e.g. `############ (###)` (`#` is a digit).
+  Each account's transactions are imported to the account with that number, and each section's totals are
+  checked on their own. Accounts you don't track in Parsimony are skipped, with a warning naming their numbers.
+
+The editor warns when text the layout looks for, such as a date format, contains one of the characters to
+remove: that character is taken out of the statement first, so the text could never match.
 
 ![The PDF layout editor: the sample statement with its columns on the left, the layout's settings in a resizable panel on the right](docs/screenshots/pdf-layout-editor.png)
 

@@ -1,4 +1,4 @@
-import type { PdfFieldRule, PdfLayoutAnalysis, PdfLayoutSpec, PdfPeriodSpec, PdfSampleResult, StatementParserKind } from '../../../../shared/types';
+import type { PdfAccountSections, PdfFieldRule, PdfLayoutAnalysis, PdfLayoutSpec, PdfPeriodSpec, PdfSampleResult, StatementParserKind } from '../../../../shared/types';
 import { applyLayout, hasYear, layoutRows, periodPattern, readPeriod } from './pdf-engine';
 import type { PdfLine, PdfPage } from './pdf-text';
 import { compileDateFormat, isoDate, pyFloat } from './python-compat';
@@ -597,12 +597,21 @@ export function analyzePdfSamples(samples: AnalysisSample[], kindHint?: Statemen
   }
   if (best === 0) notes.push('No transactions could be read with the inferred layout. Check the columns against the page preview, and adjust them and the formats.');
 
-  // 4. Fields: the account number (bank statements) and totals that match the transactions found.
+  // 4. Fields: the account number (bank statements) and totals that match the transactions found. A statement
+  // holding several accounts gets account sections instead, each headed by its number.
   const fields: PdfFieldRule[] = [];
   if (kind === 'bank') {
-    const accountRule = findAccountRule(spec, samples);
-    if (accountRule) fields.push(accountRule);
-    else notes.push('No account number label (e.g. “Account number:”) was found. Choose the account when importing these statements.');
+    const accountSections = findAccountSections(spec, samples);
+    if (accountSections) {
+      spec = { ...spec, accountSections };
+      notes.push(
+        `The statements hold several accounts, each headed by its number (${accountSections.numberFormat}). Each account’s transactions are imported to the account with that number.`,
+      );
+    } else {
+      const accountRule = findAccountRule(spec, samples);
+      if (accountRule) fields.push(accountRule);
+      else notes.push('No account number label (e.g. “Account number:”) was found. Choose the account when importing these statements.');
+    }
   }
   const withAccount = { ...spec, fields };
   fields.push(...findTotalRules(withAccount, samples, notes));
@@ -631,6 +640,38 @@ function findAccountRule(spec: PdfLayoutSpec, samples: AnalysisSample[]): PdfFie
   return null;
 }
 
+/**
+ * Account sections: account numbers that head their own lines (a line with nothing else on it), in one shape, with
+ * at least two different numbers in a sample. Kept only if every transaction is still read and at least two of
+ * the sections have transactions.
+ */
+function findAccountSections(spec: PdfLayoutSpec, samples: AnalysisSample[]): PdfAccountSections | null {
+  /** Shape (digits as #) → the most different numbers of that shape in one sample. */
+  const shapes = new Map<string, number>();
+  for (const s of samples) {
+    const found = new Map<string, Set<string>>();
+    for (const { cells } of layoutRows(spec, s.pages)) {
+      const values = cells.filter(Boolean);
+      if (values.length !== 1) continue;
+      const v = values[0].trim().replace(/\s+/g, ' ');
+      // Digits with separators, long enough to be an account number; not an amount.
+      if (v.length > 40 || (v.match(/\d/g)?.length ?? 0) < 6 || !/^[\d\s\-()./]+$/.test(v)) continue;
+      if (v.includes('.') && pyFloat(v) !== null) continue;
+      const shape = v.replace(/\d/g, '#');
+      found.set(shape, (found.get(shape) ?? new Set<string>()).add(v));
+    }
+    for (const [shape, numbers] of found) shapes.set(shape, Math.max(shapes.get(shape) ?? 0, numbers.size));
+  }
+  const count = (sp: PdfLayoutSpec) => samples.reduce((n, s) => n + applyLayout(sp, s.pages, s.fileName).detail.transactions.length, 0);
+  const without = count(spec);
+  for (const [numberFormat] of [...shapes].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1])) {
+    const trial: PdfLayoutSpec = { ...spec, accountSections: { numberFormat } };
+    const several = samples.some((s) => applyLayout(trial, s.pages, s.fileName).detail.sections.filter((x) => x.transactions > 0).length >= 2);
+    if (several && count(trial) >= without) return { numberFormat };
+  }
+  return null;
+}
+
 function findTotalRules(spec: PdfLayoutSpec, samples: AnalysisSample[], notes: string[]): PdfFieldRule[] {
   const rules: PdfFieldRule[] = [];
   for (const field of ['totalDebits', 'totalCredits'] as const) {
@@ -638,15 +679,21 @@ function findTotalRules(spec: PdfLayoutSpec, samples: AnalysisSample[], notes: s
     const stems = new Map<string, number>();
     for (const s of samples) {
       const r = applyLayout(spec, s.pages, s.fileName);
-      const sum = Math.round(r.detail.transactions.reduce((n, t) => n + ((field === 'totalDebits' ? t.debit : t.credit) ?? 0), 0) * 100) / 100;
-      if (!sum) continue;
+      // With account sections, each section lists its own totals.
+      const groups = new Map<string | null, number>();
+      for (const t of r.detail.transactions) {
+        const key = spec.accountSections ? t.accountNumber : null;
+        groups.set(key, (groups.get(key) ?? 0) + ((field === 'totalDebits' ? t.debit : t.credit) ?? 0));
+      }
+      const sums = [...groups.values()].map((n) => Math.round(n * 100) / 100).filter(Boolean);
+      if (!sums.length) continue;
       const seen = new Set<string>();
       const descriptions = r.detail.transactions.map((t) => t.description.toLowerCase());
       for (const { cells } of r.detail.grid) {
         const values = cells.filter(Boolean);
         if (values.length < 2) continue;
         const n = pyFloat(values.at(-1)!.replace(/[+-]/g, ''));
-        if (n === null || Math.abs(n - sum) > 0.004) continue;
+        if (n === null || !sums.some((sum) => Math.abs(n - sum) <= 0.004)) continue;
         const stem = labelStem(values.at(-2)!);
         // A transaction's own description next to its amount isn't a total's label.
         if (descriptions.some((d) => d.includes(stem))) continue;

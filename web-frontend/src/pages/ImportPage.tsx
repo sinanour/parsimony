@@ -12,23 +12,92 @@ import Form from '@cloudscape-design/components/form';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
+import Select from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table from '@cloudscape-design/components/table';
-import { UNCATEGORIZED, type ImportCommitResponse, type ImportParseResponse, type ImportRecord } from '../../../shared/types';
+import { UNCATEGORIZED, type ImportCommitResponse, type ImportParseResponse, type ImportRecord, type StatementFormat } from '../../../shared/types';
 import { api } from '../api/client';
 import { AccountSelect, Badge, RouterLink } from '../components/common';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
+import { useAsync, type AsyncState } from '../hooks/useAsync';
 import { errorMessage, formatMoney, pluralize } from '../utils/format';
 
 interface ParsedFile extends ImportParseResponse {
   /** Unique across files. */
   id: string;
+  /** The upload, kept so the file can be parsed again with a statement format the user picks. */
+  file: File;
+  /** The statement format the user picked, when the file name matched none. */
+  chosenFormatIdx?: number;
+  /** Being parsed again with a newly picked format. */
+  reparsing?: boolean;
   error?: string;
 }
 
 const recordKey = (fileId: string, r: ImportRecord) => `${fileId}:${r.key}`;
+
+const fileTypeOf = (name: string) => (name.toLowerCase().endsWith('.pdf') ? 'pdf' : 'csv');
+
+/** Parses one upload; failures become a file with an error rather than a rejected promise. */
+async function parseFile(id: string, file: File, accountIdx: number | null, formatIdx?: number): Promise<ParsedFile> {
+  try {
+    const r = await api.imports.parse(file, accountIdx ?? undefined, formatIdx);
+    return { ...r, id, file, chosenFormatIdx: formatIdx };
+  } catch (e) {
+    return { id, file, chosenFormatIdx: formatIdx, fileName: file.name, formatName: null, records: [], warnings: [], unknownAccountNumbers: [], error: errorMessage(e) };
+  }
+}
+
+const newRecordKeys = (p: ParsedFile) => p.records.filter((r) => !r.isDuplicate).map((r) => recordKey(p.id, r));
+
+/** Lets the user pick the statement format for a file whose name matched none. */
+function FormatPicker({ file, formats, onChoose }: { file: ParsedFile; formats: AsyncState<StatementFormat[]>; onChoose: (formatIdx: number) => void }) {
+  const { loading, error } = formats;
+  const type = fileTypeOf(file.fileName);
+  const options = (formats.data ?? [])
+    .filter((f) => f.isActive && f.fileType === type)
+    .map((f) => ({ value: String(f.statementFormatIdx), label: f.name, description: f.fileNamePattern ? `File name pattern: ${f.fileNamePattern}` : 'No file name pattern' }));
+  const selected = options.find((o) => o.value === String(file.chosenFormatIdx)) ?? null;
+  if (!loading && !error && options.length === 0) {
+    return (
+      <Alert type="info" header="Unrecognised file name">
+        No active {type.toUpperCase()} <RouterLink href="/statement-formats">statement format</RouterLink> exists yet. Create one, then preview the file again.
+      </Alert>
+    );
+  }
+  return (
+    <Alert type="info" header={file.chosenFormatIdx === undefined ? 'Unrecognised file name' : 'Statement format chosen manually'}>
+      <SpaceBetween size="s">
+        <Box>
+          {file.chosenFormatIdx === undefined
+            ? `No statement format's pattern appears in this file's name. Choose the format to read it with.`
+            : `This file's name matches no statement format, so it was read with the one chosen below.`}{' '}
+          To have such files recognised automatically, give a <RouterLink href="/statement-formats">statement format</RouterLink> a pattern that appears in their names.
+        </Box>
+        <FormField label="Statement format">
+          <Select
+            selectedOption={selected}
+            options={options}
+            onChange={(e) => onChoose(Number(e.detail.selectedOption.value))}
+            placeholder={`Choose a ${type.toUpperCase()} statement format`}
+            statusType={loading ? 'loading' : error ? 'error' : 'finished'}
+            loadingText="Loading statement formats"
+            errorText={`Couldn't load statement formats: ${error}`}
+            recoveryText="Retry"
+            onLoadItems={() => error && formats.reload()}
+            disabled={file.reparsing}
+            // The alert clips overflowing content, so render the dropdown at the top of the page instead.
+            expandToViewport
+            filteringType={options.length > 8 ? 'auto' : 'none'}
+          />
+        </FormField>
+        {file.reparsing && <StatusIndicator type="loading">Reading the statement</StatusIndicator>}
+      </SpaceBetween>
+    </Alert>
+  );
+}
 
 /** A parse warning, with each of the given account numbers shown with a button that copies it. */
 function WarningText({ text, copyable }: { text: string; copyable: string[] }) {
@@ -73,22 +142,37 @@ function ImportStatements() {
   const [runRules, setRunRules] = useState(true);
   const [committing, setCommitting] = useState(false);
   const [result, setResult] = useState<ImportCommitResponse | null>(null);
+  const formats = useAsync(() => api.statementFormats.list(), []);
 
   const parse = async () => {
     setParsing(true);
     setResult(null);
     const out: ParsedFile[] = [];
-    for (const [i, f] of files.entries()) {
-      try {
-        const r = await api.imports.parse(f, accountIdx ?? undefined);
-        out.push({ ...r, id: `${i}` });
-      } catch (e) {
-        out.push({ id: `${i}`, fileName: f.name, formatName: null, records: [], warnings: [], unknownAccountNumbers: [], error: errorMessage(e) });
-      }
-    }
+    for (const [i, f] of files.entries()) out.push(await parseFile(`${i}`, f, accountIdx));
     setParsed(out);
-    setSelected(new Set(out.flatMap((p) => p.records.filter((r) => !r.isDuplicate).map((r) => recordKey(p.id, r)))));
+    setSelected(new Set(out.flatMap(newRecordKeys)));
     setParsing(false);
+  };
+
+  /** Reads one file again with the statement format the user picked, replacing its records. */
+  const chooseFormat = async (p: ParsedFile, formatIdx: number) => {
+    setParsed((all) => all.map((x) => (x.id === p.id ? { ...x, chosenFormatIdx: formatIdx, reparsing: true } : x)));
+    const next = await parseFile(p.id, p.file, accountIdx, formatIdx);
+    // Ignore the answer if the files were re-previewed, imported or replaced meanwhile.
+    let current = false;
+    setParsed((all) =>
+      all.map((x) => {
+        if (x.id !== p.id || x.file !== p.file || x.chosenFormatIdx !== formatIdx) return x;
+        current = true;
+        return next;
+      }),
+    );
+    if (!current) return;
+    setSelected((sel) => {
+      const out = new Set([...sel].filter((k) => !k.startsWith(`${p.id}:`)));
+      newRecordKeys(next).forEach((k) => out.add(k));
+      return out;
+    });
   };
 
   const chosen = useMemo(() => parsed.flatMap((p) => p.records.filter((r) => selected.has(recordKey(p.id, r)))), [parsed, selected]);
@@ -131,7 +215,7 @@ function ImportStatements() {
           description={
             <>
               Upload CSV or PDF statements. The file name picks the <RouterLink href="/statement-formats">statement format</RouterLink> (e.g. “RBC Personal Visa
-              2026-02.pdf”).
+              2026-02.pdf”); when it matches none, you can choose one.
             </>
           }
         >
@@ -234,10 +318,8 @@ function ImportStatements() {
                           {p.error}
                         </Alert>
                       )}
-                      {!p.error && !p.formatName && (
-                        <Alert type="info" header="Unrecognised file name">
-                          Create a <RouterLink href="/statement-formats">statement format</RouterLink> whose pattern appears in this file's name, or rename the file to match an existing one.
-                        </Alert>
+                      {((!p.error && !p.formatName) || p.chosenFormatIdx !== undefined) && (
+                        <FormatPicker file={p} formats={formats} onChoose={(idx) => chooseFormat(p, idx)} />
                       )}
                       {p.formatName && p.warnings.length > 0 && (
                         <Alert type="warning" header="Check these before importing">

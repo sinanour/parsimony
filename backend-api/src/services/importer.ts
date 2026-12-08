@@ -24,12 +24,19 @@ export function accountForFileName(db: Db, fileName: string): number | undefined
 /** Default for IMPORT_MAX_RECORDS: comfortably more than years of one account's transactions in one file. */
 export const DEFAULT_IMPORT_MAX_RECORDS = 10_000;
 
+export interface ParseStatementOptions {
+  /** The account chosen in the UI. */
+  accountIdx?: number;
+  /** The statement format chosen in the UI; without it, the file name selects one. */
+  formatIdx?: number;
+  maxRecords?: number;
+}
+
 export async function parseStatement(
   db: Db,
   fileName: string,
   content: Buffer,
-  accountIdx?: number,
-  maxRecords = DEFAULT_IMPORT_MAX_RECORDS,
+  { accountIdx, formatIdx, maxRecords = DEFAULT_IMPORT_MAX_RECORDS }: ParseStatementOptions = {},
 ): Promise<ImportParseResponse> {
   const base = path.basename(fileName);
   if (!/\.(csv|pdf)$/i.test(base)) throw badRequest('Only .csv and .pdf statements are supported');
@@ -37,6 +44,7 @@ export async function parseStatement(
 
   const parsed = await parseStatementFile(db, base, content, {
     accountIdx,
+    formatIdx,
     defaultAccountIdx: accountIdx === undefined ? accountForFileName(db, base) : undefined,
     maxRecords,
   });

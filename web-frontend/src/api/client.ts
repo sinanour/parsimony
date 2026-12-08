@@ -275,8 +275,9 @@ export const api = {
   },
 
   imports: {
-    parse: (file: File, accountIdx?: number) =>
-      request<ImportParseResponse>('POST', `/api/import/parse${qs({ accountIdx })}`, file, {
+    /** `formatIdx` picks the statement format; without it, the file name selects one. */
+    parse: (file: File, accountIdx?: number, formatIdx?: number) =>
+      request<ImportParseResponse>('POST', `/api/import/parse${qs({ accountIdx, formatIdx })}`, file, {
         headers: { 'X-File-Name': encodeURIComponent(file.name), 'Content-Type': 'application/octet-stream' },
       }),
     commit: (req: ImportCommitRequest) => request<ImportCommitResponse>('POST', '/api/import/commit', req),

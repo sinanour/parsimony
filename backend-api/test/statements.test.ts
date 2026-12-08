@@ -319,10 +319,50 @@ describe('statement formats API', () => {
     assert.equal(pdf.data.parser, null);
   });
 
+  const csv = 'Acct,Date,Memo,Out,In\n00011-1234567,01/15/2026,PAYROLL DEPOSIT X,,99.00\n';
+  const parseAs = (name: string, formatIdx: number) =>
+    api('POST', `/api/import/parse?formatIdx=${formatIdx}`, Buffer.from(csv), { 'X-File-Name': encodeURIComponent(name), 'Content-Type': 'application/octet-stream' });
+
+  test('a chosen format reads a file whose name matches no pattern', async () => {
+    const unmatched = await api('POST', '/api/import/parse', Buffer.from(csv), { 'X-File-Name': encodeURIComponent('statement.csv'), 'Content-Type': 'application/octet-stream' });
+    assert.equal(unmatched.data.formatName, null);
+    const chosen = await parseAs('statement.csv', id);
+    assert.equal(chosen.status, 200, JSON.stringify(chosen.data));
+    assert.equal(chosen.data.formatName, 'Example Credit Union');
+    assert.deepEqual(chosen.data.records.map((r: any) => [r.type, r.amount]), [['deposit', 99]]);
+    // The chosen format wins over one the file name would select.
+    assert.equal((await parseAs('RBC Personal Visa Jan.csv', id)).data.formatName, 'Example Credit Union');
+  });
+
+  test('the file name pattern is optional: formats without one are only used when chosen', async () => {
+    const make = (name: string) => api('POST', '/api/statement-formats', { ...custom, name, fileNamePattern: '  ' });
+    const first = await make('No pattern A');
+    assert.equal(first.status, 200, JSON.stringify(first.data));
+    assert.equal(first.data.fileNamePattern, '');
+    // Several formats may go without a pattern.
+    const second = await make('No pattern B');
+    assert.equal(second.status, 200, JSON.stringify(second.data));
+    // An empty pattern doesn't match every file name.
+    const unmatched = await api('POST', '/api/import/parse', Buffer.from(csv), { 'X-File-Name': encodeURIComponent('statement.csv'), 'Content-Type': 'application/octet-stream' });
+    assert.equal(unmatched.data.formatName, null);
+    assert.equal((await parseAs('statement.csv', second.data.statementFormatIdx)).data.formatName, 'No pattern B');
+    // One character would match nearly every file.
+    assert.equal((await api('POST', '/api/statement-formats', { ...custom, name: 'Too short', fileNamePattern: 'x' })).status, 400);
+    for (const f of [first, second]) assert.equal((await api('DELETE', `/api/statement-formats/${f.data.statementFormatIdx}`)).status, 204);
+  });
+
+  test('a chosen format must exist and read the file type', async () => {
+    const wrongType = await parseAs('statement.pdf', id);
+    assert.equal(wrongType.status, 400);
+    assert.match(wrongType.data.message ?? JSON.stringify(wrongType.data), /reads CSV statements/);
+    assert.equal((await parseAs('statement.csv', 999999)).status, 404);
+  });
+
   test('updates and deletes', async () => {
     const upd = await api('PUT', `/api/statement-formats/${id}`, { ...custom, name: 'Renamed', isActive: false });
     assert.equal(upd.status, 200);
     assert.equal(upd.data.isActive, false);
+    assert.equal((await parseAs('statement.csv', id)).status, 400, 'an inactive format cannot be chosen');
     assert.equal((await api('DELETE', `/api/statement-formats/${id}`)).status, 204);
     assert.equal((await api('GET', `/api/statement-formats/${id}`)).status, 404);
   });

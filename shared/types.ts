@@ -309,7 +309,10 @@ export interface StatementFormatSettings {
 
 export interface StatementFormatInput {
   name: string;
-  /** Matched case-insensitively against the uploaded file's name; the longest matching pattern wins. */
+  /**
+   * Matched case-insensitively against the uploaded file's name; the longest matching pattern wins.
+   * Empty for none: the format is then only used when chosen on the import page.
+   */
   fileNamePattern: string;
   fileType: StatementFileType;
   /** CSV formats only. */
@@ -387,6 +390,20 @@ export interface PdfTransactionSpec {
   splitMergedDates: boolean;
 }
 
+/**
+ * Bank statements holding several accounts (chequing, savings, a child's account…), each in a section headed by
+ * its account number. A cell matching `numberFormat` starts a section: the rows below it belong to that account,
+ * up to the next one, and statement totals are read and checked per section.
+ */
+export interface PdfAccountSections {
+  /**
+   * The account number as printed, as a pattern for a whole cell: `#` a digit, `?` a letter or digit, other
+   * characters as written (spaces are optional). `*` at the start or end stands for other text in the cell,
+   * which isn't part of the number. E.g. "############ (###)", or "* #####-#######" for "Chequing 00011-1234567".
+   */
+  numberFormat: string;
+}
+
 /** Everything the generic PDF engine needs to read one family of statements. */
 export interface PdfLayoutSpec {
   kind: StatementParserKind;
@@ -396,6 +413,8 @@ export interface PdfLayoutSpec {
   period: PdfPeriodSpec | null;
   fields: PdfFieldRule[];
   transactions: PdfTransactionSpec;
+  /** Bank statements only. Absent (in layouts saved before it existed) or null: the statement is one account. */
+  accountSections?: PdfAccountSections | null;
 }
 
 export interface PdfLayoutInput {
@@ -433,8 +452,10 @@ export interface PdfSampleResult {
   fileName: string;
   /** The text grid as the layout cuts it: one entry per row, with its page (one-based), cells and position. */
   grid: { page: number; cells: string[]; box: PdfRowBox }[];
-  /** Rows that gave the statement period or a statement field's value, by index into `grid`. */
+  /** Rows that gave the statement period, a statement field's value or an account section's number, by index into `grid`. */
   highlights: { row: number; role: PdfRowRole }[];
+  /** With account sections: each section found, in order, with its transactions and the totals read in it. */
+  sections: { accountNumber: string; transactions: number; totalDebits: string | null; totalCredits: string | null }[];
   /** Rows the layout extracted, in the row parser's column order. */
   transactions: { date: string; description: string; debit: number | null; credit: number | null; accountNumber: string | null }[];
   period: { start: string; end: string } | null;

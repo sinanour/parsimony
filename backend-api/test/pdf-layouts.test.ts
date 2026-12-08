@@ -7,6 +7,7 @@ import { applyLayout, periodPattern } from '../src/services/statements/pdf-engin
 import { getLayout, pdfLayoutSpec } from '../src/services/statements/pdf-layouts';
 import { extractPdfPages } from '../src/services/statements/pdf-text';
 import type { PdfLayoutSpec, StatementFormatInput } from '../../shared/types';
+import { accountNumberFormatError, accountNumberPattern, readAccountNumber, strippedCharacterIssues } from '../../shared/pdf-layout-checks';
 import { ADMIN, startApp, type TestApp } from './helpers';
 import { buildPdf, rbcBankPdf, rbcBusinessPdf, rbcVisaMergedPdf, rbcVisaPdf, type PdfText } from './pdf-fixture';
 
@@ -214,6 +215,74 @@ function trailingDetailsPdf(): Buffer {
 const load = async (fileName: string, pdf: Buffer): Promise<AnalysisSample> => ({ fileName, pages: await extractPdfPages(new Uint8Array(pdf)) });
 const txOf = (spec: PdfLayoutSpec, s: AnalysisSample) => applyLayout(spec, s.pages, s.fileName).detail.transactions.map((t) => [t.date, t.description, t.debit, t.credit]);
 
+/**
+ * A statement holding three accounts, each headed by its number on a line of its own (as credit unions print
+ * them): chequing (continued on page 2, where its heading is repeated), savings, and a US account that lists no
+ * totals. Dates carry their year; totals sit in the balance column. `savingsDeposits` is the savings total printed.
+ */
+function multiAccountPdf(savingsDeposits = '1.25'): Buffer {
+  type Tx = [date: string, desc: string, out: string, inn: string, bal: string];
+  const rows = (items: Tx[], y0: number): PdfText[] =>
+    items.flatMap(([date, desc, o, i, b], n) => {
+      const y = y0 - n * 16;
+      return [[50, y, H, date], [105, y, H, desc], ...(o ? [right(380, y, o)] : []), ...(i ? [right(460, y, i)] : []), right(550, y, b)] as PdfText[];
+    });
+  const heading = (y: number, name: string, number: string): PdfText[] => [
+    [50, y, H, name],
+    [330, y, 7, 'WITHDRAWALS'],
+    [420, y, 7, 'DEPOSITS'],
+    [515, y, 7, 'BALANCE'],
+    [50, y - 12, H, number],
+  ];
+  const totals = (y: number, out: string, inn: string): PdfText[] => [
+    [75, y, H, 'Total Withdrawals'],
+    right(550, y, out),
+    [75, y - 12, H, 'Total Deposits'],
+    right(550, y - 12, inn),
+  ];
+  const page1: PdfText[] = [
+    [50, 760, 14, 'Example Savings Union'],
+    [400, 740, H, 'MEMBER NUMBER'],
+    [400, 728, H, '99887766'],
+    ...heading(690, 'Chequing', '11112222 (100)'),
+    ...rows(
+      [
+        ['02 JAN 27', 'Balance Forward', '', '', '500.00'],
+        ['02 JAN 27', 'Payroll Deposit', '', '2,500.00', '3,000.00'],
+        ['03 JAN 27', 'Rent', '1,500.00', '', '1,500.00'],
+        ['05 JAN 27', 'Groceries', '120.50', '', '1,379.50'],
+      ],
+      650,
+    ),
+    [20, 60, 8, 'CONTINUED...'],
+  ];
+  const page2: PdfText[] = [
+    [50, 760, 14, 'Example Savings Union'],
+    ...heading(690, 'Chequing', '11112222 (100)'),
+    ...rows([['10 JAN 27', 'Hydro', '80.25', '', '1,299.25']], 650),
+    ...totals(620, '1,700.75', '2,500.00'),
+    ...heading(580, 'Savings', '33334444 (200)'),
+    ...rows(
+      [
+        ['02 JAN 27', 'Balance Forward', '', '', '900.00'],
+        ['31 JAN 27', 'Interest Paid', '', '1.25', '901.25'],
+      ],
+      540,
+    ),
+    ...totals(500, '0.00', savingsDeposits),
+    ...heading(460, 'US Chequing', '55556666 (500)'),
+    ...rows(
+      [
+        ['02 JAN 27', 'Balance Forward', '', '', '100.00'],
+        ['15 JAN 27', 'Wire In', '', '1,000.00', '1,100.00'],
+        ['16 JAN 27', 'Wire Fee', '15.00', '', '1,085.00'],
+      ],
+      420,
+    ),
+  ];
+  return buildPdf([page1, page2]);
+}
+
 describe('PDF layout analysis', () => {
   let db: Db;
   before(() => {
@@ -308,6 +377,46 @@ describe('PDF layout analysis', () => {
     assert.ok(page1.every((r, i) => i === 0 || r.box.top >= page1[i - 1].box.top));
   });
 
+  test('infers account sections for a statement holding several accounts, with totals per section', async () => {
+    const a = analyzePdfSamples([await load('Example SU 2027-01.pdf', multiAccountPdf())]);
+    const s = pdfLayoutSpec.parse(a.spec);
+    assert.equal(s.kind, 'bank');
+    assert.deepEqual(s.accountSections, { numberFormat: '######## (###)' });
+    assert.ok(!s.fields.some((f) => f.field === 'accountNumber'), 'the sections give the account numbers');
+    assert.deepEqual(
+      s.fields.map((f) => [f.field, f.labels[0]]),
+      [
+        ['totalDebits', 'total withdrawals'],
+        ['totalCredits', 'total deposits'],
+      ],
+    );
+    assert.ok(a.notes.some((n) => n.includes('several accounts')));
+    const [sample] = a.samples;
+    assert.deepEqual(sample.warnings, [], 'every listed total reconciles; the US account lists none, which is fine');
+    assert.deepEqual(sample.sections, [
+      { accountNumber: '11112222 (100)', transactions: 4, totalDebits: '1700.75', totalCredits: '2500.00' },
+      { accountNumber: '33334444 (200)', transactions: 1, totalDebits: '0.00', totalCredits: '1.25' },
+      { accountNumber: '55556666 (500)', transactions: 2, totalDebits: null, totalCredits: null },
+    ]);
+    assert.deepEqual(
+      sample.transactions.map((t) => [t.accountNumber, t.description]),
+      [
+        ['11112222 (100)', 'Payroll Deposit'],
+        ['11112222 (100)', 'Rent'],
+        ['11112222 (100)', 'Groceries'],
+        ['11112222 (100)', 'Hydro'],
+        ['33334444 (200)', 'Interest Paid'],
+        ['55556666 (500)', 'Wire In'],
+        ['55556666 (500)', 'Wire Fee'],
+      ],
+    );
+    // Each heading is highlighted, the one repeated on page 2 too; the member number isn't a heading.
+    assert.deepEqual(
+      sample.highlights.filter((h) => h.role === 'accountNumber').map((h) => sample.grid[h.row].cells.filter(Boolean)[0]),
+      ['11112222 (100)', '11112222 (100)', '33334444 (200)', '55556666 (500)'],
+    );
+  });
+
   test('infers a card layout: a period with a dash, wrapped descriptions, one signed amount column', async () => {
     const a = analyzePdfSamples([await load('Example Card March.pdf', cardPdf())]);
     const s = pdfLayoutSpec.parse(a.spec);
@@ -391,6 +500,58 @@ describe('PDF layout analysis', () => {
     const a = analyzePdfSamples([await load('letter.pdf', buildPdf([[[40, 700, H, 'Dear customer, nothing to see here.']]]))]);
     assert.doesNotThrow(() => pdfLayoutSpec.parse(a.spec));
     assert.match(a.notes.join('\n'), /No transaction dates were recognised/);
+  });
+});
+
+describe('PDF layout account sections and checks', () => {
+  let spec: PdfLayoutSpec;
+  before(async () => {
+    spec = analyzePdfSamples([await load('Example SU 2027-01.pdf', multiAccountPdf())]).spec;
+  });
+
+  test('a section whose total doesn’t match its transactions says which account', async () => {
+    const r = applyLayout(spec, (await load('x.pdf', multiAccountPdf('2.25'))).pages, 'x.pdf');
+    assert.deepEqual(r.warnings, ['x.pdf (account 33334444 (200)): the statement lists $2.25 in deposits, but the transactions found add up to $1.25.']);
+  });
+
+  test('without a heading in the format, nothing is read, and the warning says why', async () => {
+    const r = applyLayout({ ...spec, accountSections: { numberFormat: '##-####-##' } }, (await load('x.pdf', multiAccountPdf())).pages, 'x.pdf');
+    assert.equal(r.detail.transactions.length, 0);
+    assert.ok(r.warnings.includes('x.pdf: no account number in the format “##-####-##” was found, so no account section was read.'), JSON.stringify(r.warnings));
+  });
+
+  test('account number formats', () => {
+    const read = (format: string, cell: string) => readAccountNumber(accountNumberPattern(format), cell);
+    assert.equal(read('######## (###)', '11112222 (100)'), '11112222 (100)');
+    assert.equal(read('######## (###)', '11112222(100)'), '11112222(100)', 'spaces are optional');
+    assert.equal(read('######## (###)', 'Ref 11112222 (100)'), null, 'the whole cell, unless * allows more');
+    assert.equal(read('* #####-#######', 'Chequing  00011-1234567'), '00011-1234567', 'text * stands for isn’t part of the number');
+    assert.equal(read('* #####-#######', 'No00011-1234567'), null, 'other text doesn’t run into the number');
+    assert.equal(read('??-######', 'ab-123456'), 'ab-123456');
+    assert.equal(accountNumberFormatError('######## (###)'), undefined);
+    assert.equal(accountNumberFormatError('* ####-####  *'), undefined);
+    assert.match(accountNumberFormatError('')!, /Enter/);
+    assert.match(accountNumberFormatError('###')!, /at least 4 placeholders/);
+    assert.match(accountNumberFormatError('#### * ####')!, /only at the start or the end/);
+  });
+
+  test('text containing a character the layout removes is reported: it can never match', () => {
+    const issues = (patch: Partial<PdfLayoutSpec>) => strippedCharacterIssues({ ...spec, ...patch }).map((i) => [i.path, i.characters.join('')]);
+    const period = { prefix: 'Statement:', separator: 'to', dateFormat: '%b %d, %Y' };
+    assert.deepEqual(issues({ stripCharacters: ',$:', period }), [
+      ['spec.period.prefix', ':'],
+      ['spec.period.dateFormat', ','],
+    ]);
+    // Format directives aren't text: removing "Y" doesn't touch "%Y".
+    assert.deepEqual(issues({ stripCharacters: 'Y', period }), []);
+    assert.deepEqual(issues({ stripCharacters: '()', accountSections: { numberFormat: '######## (###)' } }), [['spec.accountSections.numberFormat', '()']]);
+    assert.deepEqual(issues({ stripCharacters: '' , period }), []);
+    // Reading a statement with such a layout says so.
+    const r = applyLayout({ ...spec, stripCharacters: ',$', period }, [], 'x.pdf');
+    assert.ok(
+      r.warnings.includes('x.pdf: The statement period’s date format contains “,”, but the layout removes that character from the statement first (Characters to remove), so it can’t match.'),
+      JSON.stringify(r.warnings),
+    );
   });
 });
 
@@ -513,10 +674,46 @@ describe('PDF layouts API', () => {
     await bad((s) => ({ ...s, fields: [{ ...s.fields[0], labels: [] }] }), 'spec.fields.0.labels');
     await bad((s) => ({ ...s, stripCharacters: '1' }), 'spec.stripCharacters');
     await bad((s) => ({ ...s, transactions: { ...s.transactions, rowStyle: 'dayGroups', descriptionAfterAmount: true } }), 'spec.transactions.descriptionAfterAmount');
+    await bad((s) => ({ ...s, accountSections: { numberFormat: '##' } }), 'spec.accountSections.numberFormat');
+    await bad((s) => ({ ...s, accountSections: { numberFormat: '#### * ####' } }), 'spec.accountSections.numberFormat');
+    await bad((s) => ({ ...s, kind: 'card', fields: [], accountSections: { numberFormat: '########' } }), 'spec.accountSections');
 
     const ok = await api('PUT', `/api/pdf-layouts/${key}`, { name: 'Example CU', description: 'Renamed', spec });
     assert.equal(ok.status, 200, JSON.stringify(ok.data));
     assert.equal(ok.data.id, key, 'the key survives a rename');
+  });
+
+  test('imports each account section to the account with its number', async () => {
+    const analysis = await api('POST', '/api/pdf-layouts/analyze', { files: [{ name: 'Example SU 2027-01.pdf', data: b64(multiAccountPdf()) }] });
+    assert.equal(analysis.status, 200, JSON.stringify(analysis.data));
+    assert.deepEqual(analysis.data.spec.accountSections, { numberFormat: '######## (###)' });
+    const layout = await api('POST', '/api/pdf-layouts', { name: 'Example Savings Union', description: '', spec: analysis.data.spec });
+    assert.equal(layout.status, 200, JSON.stringify(layout.data));
+    const format: StatementFormatInput = { name: 'Example SU (PDF)', fileNamePattern: 'example su', fileType: 'pdf', parser: null, settings: null, pdfLayout: layout.data.id, isActive: true };
+    assert.equal((await api('POST', '/api/statement-formats', format)).status, 200);
+    // Account numbers are compared without spaces, so "33334444(200)" matches the printed "33334444 (200)".
+    const account = async (name: string, number: string) => {
+      const res = await api('POST', '/api/accounts', { name, isCreditCard: false, isCorporate: false, isActive: true, accountNumbers: [number] });
+      assert.equal(res.status, 200, JSON.stringify(res.data));
+      return res.data.accountIdx as number;
+    };
+    const chequing = await account('SU Chequing', '11112222 (100)');
+    const savings = await account('SU Savings', '33334444(200)');
+
+    const parsed = await api('POST', '/api/import/parse', multiAccountPdf(), { 'X-File-Name': encodeURIComponent('Example SU 2027-01.pdf'), 'Content-Type': 'application/octet-stream' });
+    assert.equal(parsed.status, 200, JSON.stringify(parsed.data));
+    assert.deepEqual(
+      parsed.data.records.map((r: any) => [r.accountIdx, r.type, r.amount]),
+      [
+        [chequing, 'deposit', 2500],
+        [chequing, 'expense', 1500],
+        [chequing, 'expense', 120.5],
+        [chequing, 'expense', 80.25],
+        [savings, 'deposit', 1.25],
+      ],
+    );
+    // The US account has no account in Parsimony: its rows are skipped, and its number is named as printed.
+    assert.deepEqual(parsed.data.unknownAccountNumbers, ['55556666 (500)']);
   });
 
   test('deletes a layout once no format uses it', async () => {

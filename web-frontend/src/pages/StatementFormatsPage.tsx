@@ -84,7 +84,7 @@ const wholeNumber = (v: string, min: number) => (/^\d+$/.test(v.trim()) && Numbe
 function validate(d: Draft): Record<string, string> {
   const e: Record<string, string> = {};
   if (!d.name.trim()) e.name = 'Enter a name';
-  if (d.fileNamePattern.trim().length < 2) e.fileNamePattern = 'Enter at least 2 characters of the file name';
+  if (d.fileNamePattern.trim().length === 1) e.fileNamePattern = 'Enter at least 2 characters of the file name, or leave it empty';
   if (d.fileType === 'pdf') {
     if (!d.pdfLayout) e.pdfLayout = 'Choose a layout';
     return e;
@@ -344,8 +344,8 @@ function FormatModal({
                 <Input value={d.name} onChange={(e) => set({ name: e.detail.value })} placeholder="e.g. Example Bank Visa" autoFocus />
               </FormField>
               <FormField
-                label="File name contains"
-                constraintText="Case-insensitive. When several formats match a file, the longest pattern wins."
+                label="File name contains (optional)"
+                constraintText="Case-insensitive. When several formats match a file, the longest pattern wins. Without a pattern, the format is only used when you choose it on the import page."
                 errorText={err('fileNamePattern')}
               >
                 <Input value={d.fileNamePattern} onChange={(e) => set({ fileNamePattern: e.detail.value })} placeholder="e.g. example visa" />
@@ -579,7 +579,7 @@ export default function StatementFormatsPage() {
             isRowHeader: true,
             width: 230,
           },
-          { id: 'pattern', header: 'File name contains', cell: (f) => <Box variant="code">{f.fileNamePattern}</Box>, width: 230 },
+          { id: 'pattern', header: 'File name contains', cell: (f) => (f.fileNamePattern ? <Box variant="code">{f.fileNamePattern}</Box> : <Box color="text-status-inactive">None (chosen when importing)</Box>), width: 230 },
           { id: 'type', header: 'Type', cell: (f) => f.fileType.toUpperCase(), width: 80 },
           { id: 'kind', header: 'Statement kind', cell: (f) => (f.fileType === 'pdf' ? 'PDF layout' : PARSER_LABELS[f.parser!]), width: 150 },
           { id: 'columns', header: 'Columns', cell: (f) => describeColumns(f, layouts.data ?? []), width: 420 },

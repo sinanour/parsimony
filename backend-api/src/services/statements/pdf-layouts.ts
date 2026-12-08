@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Db } from '../../db';
 import { badRequest, conflict, notFound } from '../../http';
 import type { PdfLayout, PdfLayoutInput, PdfLayoutSpec } from '../../../../shared/types';
+import { accountNumberFormatError } from '../../../../shared/pdf-layout-checks';
 import { hasYear, withoutYear } from './pdf-engine';
 import { compileDateFormat } from './python-compat';
 
@@ -80,6 +81,18 @@ const specSchema = z
       descriptionAfterAmount: z.boolean().optional(),
       splitMergedDates: z.boolean(),
     }),
+    accountSections: z
+      .object({
+        numberFormat: z
+          .string()
+          .superRefine((f, ctx) => {
+            const message = accountNumberFormatError(f);
+            if (message) ctx.addIssue({ code: 'custom', message });
+          })
+          .transform((f) => f.trim()),
+      })
+      .nullable()
+      .optional(),
   })
   .superRefine((s, ctx) => {
     const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: 'custom', path, message });
@@ -108,6 +121,7 @@ const specSchema = z
     }
     if (t.splitMergedDates && t.dateColumn >= t.descriptionColumn) issue(['transactions', 'splitMergedDates'], 'Needs the date column before the description');
     if (s.period && withoutYear(s.period.dateFormat) === s.period.dateFormat) issue(['period', 'dateFormat'], 'needs a year (%Y or %y)');
+    if (s.accountSections && s.kind !== 'bank') issue(['accountSections'], 'Only bank statements can hold several accounts');
   });
 
 export const pdfLayoutSpec = specSchema;

@@ -1,4 +1,5 @@
 import type { PdfFieldName, PdfFieldRule, PdfLayoutSpec, PdfPeriodSpec, PdfRowRole, PdfSampleResult, StatementFormatSettings, StatementParserKind } from '../../../../shared/types';
+import { accountNumberPattern, readAccountNumber, strippedCharacterIssues, strippedCharacterWarning } from '../../../../shared/pdf-layout-checks';
 import { readCsv } from './csv';
 import { extractPdfPages, pageGridRows, type PdfPage } from './pdf-text';
 import { compileDateFormat, isoDate, pyFloat, splitlines, strptime, type PyDate } from './python-compat';
@@ -159,7 +160,12 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
   const warnings: string[] = [];
   const grid = layoutRows(spec, pages);
   const has = (f: PdfFieldName) => spec.fields.some((r) => r.field === f);
-  const needAccount = spec.kind === 'bank' && has('accountNumber');
+  /** Account sections (bank statements only): a cell in this format starts an account's section. */
+  const sectionRe = spec.kind === 'bank' && spec.accountSections ? accountNumberPattern(spec.accountSections.numberFormat) : null;
+  // Bank rows need their account number: transactions are read once it is known.
+  const needAccount = spec.kind === 'bank' && (has('accountNumber') || sectionRe !== null);
+  // Text the layout looks for can't contain a character removed from the statement; say so rather than read nothing.
+  for (const issue of strippedCharacterIssues(spec)) warnings.push(strippedCharacterWarning(fileName, issue));
   const periodRe = spec.period ? periodPattern(spec.period) : null;
   const splitRe = t.splitMergedDates && t.descriptionColumn > 0 ? mergedDatesPattern(t.dateFormat, t.descriptionColumn) : null;
   const yearInFormat = hasYear(t.dateFormat);
@@ -214,12 +220,59 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
     };
   };
 
+  /**
+   * With account sections: the section being read. Before the first heading it is a section without a number,
+   * which only counts if it has transactions (read with an account-number rule).
+   */
+  type Section = { accountNumber: string | null; transactions: number; debits: number; credits: number };
+  let section: Section | null = sectionRe ? { accountNumber: null, transactions: 0, debits: 0, credits: 0 } : null;
+  const sections: PdfSampleResult['sections'] = [];
+  /** Which totals some section had. */
+  const sectionTotals = { totalDebits: false, totalCredits: false };
+  /** The statement's own fields: those read before the first section. */
+  let statementFields: typeof fields | null = null;
+
+  /** Checks the totals found against the transactions; `quiet`: say nothing when the statement doesn't list one. */
+  const reconcile = (where: string, found: { debits: number; credits: number }, quiet: boolean) => {
+    for (const [field, label, sum] of [
+      ['totalDebits', 'withdrawals', found.debits],
+      ['totalCredits', 'deposits', found.credits],
+    ] as const) {
+      if (!has(field)) continue;
+      const expected = fields[field];
+      const total = round2(sum);
+      if (expected === null) {
+        if (!quiet) warnings.push(`${where}: couldn't find the statement's total ${label}; found $${money(total)} in transactions.`);
+      } else if (total !== expected) warnings.push(`${where}: the statement lists $${money(expected)} in ${label}, but the transactions found add up to $${money(total)}.`);
+    }
+  };
+
+  /** Ends the current section: lists it and checks its totals (a section needn't list them). */
+  const closeSection = () => {
+    if (!section || (section.accountNumber === null && section.transactions === 0)) return;
+    const number = section.accountNumber ?? fields.accountNumber ?? '';
+    sections.push({
+      accountNumber: number,
+      transactions: section.transactions,
+      totalDebits: fields.totalDebits === null ? null : money(fields.totalDebits),
+      totalCredits: fields.totalCredits === null ? null : money(fields.totalCredits),
+    });
+    if (fields.totalDebits !== null) sectionTotals.totalDebits = true;
+    if (fields.totalCredits !== null) sectionTotals.totalCredits = true;
+    reconcile(`${fileName} (account ${number || 'without a number'})`, section, true);
+  };
+
   const emit = (date: PyDate, text: string, amounts: ReturnType<typeof amountsOf>) => {
     const iso = isoDate(date);
     out.push(spec.kind === 'bank' ? [fields.accountNumber ?? '', iso, text, amounts.debitText, amounts.creditText] : [iso, text, amounts.signedText]);
     transactions.push({ date: iso, description: text, debit: amounts.debit || null, credit: amounts.credit || null, accountNumber: spec.kind === 'bank' ? fields.accountNumber : null });
     debits += amounts.debit;
     credits += amounts.credit;
+    if (section) {
+      section.transactions++;
+      section.debits += amounts.debit;
+      section.credits += amounts.credit;
+    }
   };
 
   /**
@@ -236,6 +289,29 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
   for (const [index, { page, cells }] of grid.entries()) {
     // A description doesn't continue onto the next page (the page's header and footer would join it).
     if (open && open.page !== page) flush();
+
+    if (sectionRe) {
+      // An account's heading starts its section; a heading repeated at the top of a page continues it.
+      const number = cells.map((c) => (c ? readAccountNumber(sectionRe, c.slice(0, MAX_MATCH_TEXT)) : null)).find((n) => n !== null) ?? null;
+      if (number !== null) {
+        highlight(index, 'accountNumber');
+        if (number !== section!.accountNumber) {
+          flush();
+          closeSection();
+          statementFields ??= { ...fields };
+          section = { accountNumber: number, transactions: 0, debits: 0, credits: 0 };
+          // The section's own totals, and nothing carried over from the one before.
+          fields.accountNumber = number;
+          fields.totalDebits = null;
+          fields.totalCredits = null;
+          txDate = null;
+          description = null;
+          pending = [];
+        }
+        continue;
+      }
+    }
+
     const row = [...cells];
     if (splitRe) {
       // Dates and description drawn as one text run land in one cell; split them back into their columns.
@@ -351,29 +427,34 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
   }
 
   flush();
-  if (out.length === 0) warnings.push(`${fileName}: no transactions were found in this statement.`);
-  for (const [field, label, found] of [
-    ['totalDebits', 'withdrawals', debits],
-    ['totalCredits', 'deposits', credits],
-  ] as const) {
-    if (!has(field)) continue;
-    const expected = fields[field];
-    const total = round2(found);
-    if (expected === null) warnings.push(`${fileName}: couldn't find the statement's total ${label}; found $${money(total)} in transactions.`);
-    else if (total !== expected) warnings.push(`${fileName}: the statement lists $${money(expected)} in ${label}, but the transactions found add up to $${money(total)}.`);
+  if (sectionRe) {
+    closeSection();
+    if (statementFields === null) {
+      warnings.push(`${fileName}: no account number in the format “${spec.accountSections!.numberFormat.trim()}” was found, so no account section was read.`);
+    }
+    for (const [field, label] of [
+      ['totalDebits', 'withdrawals'],
+      ['totalCredits', 'deposits'],
+    ] as const) {
+      if (has(field) && sections.length > 0 && !sectionTotals[field]) warnings.push(`${fileName}: couldn't find the total ${label} of any account section.`);
+    }
   }
+  if (out.length === 0) warnings.push(`${fileName}: no transactions were found in this statement.`);
+  if (!sectionRe) reconcile(fileName, { debits, credits }, false);
 
+  // With sections, the statement's fields are those read before the first one (each section has its own).
+  const statement = statementFields ?? fields;
   const shown: PdfSampleResult['fields'] = {};
-  if (fields.accountNumber !== null) shown.accountNumber = fields.accountNumber;
-  if (fields.totalDebits !== null) shown.totalDebits = money(fields.totalDebits);
-  if (fields.totalCredits !== null) shown.totalCredits = money(fields.totalCredits);
+  if (statement.accountNumber !== null) shown.accountNumber = statement.accountNumber;
+  if (statement.totalDebits !== null) shown.totalDebits = money(statement.totalDebits);
+  if (statement.totalCredits !== null) shown.totalCredits = money(statement.totalCredits);
   return {
     parser: spec.kind,
     settings: PDF_ROW_SETTINGS[spec.kind],
     // Re-read as the original did (cells joined with tabs and parsed again), so quoting behaves the same.
     rows: out.map((cells) => readCsv(cells.join('\t'), '\t')[0] ?? []),
     warnings,
-    detail: { grid, highlights, transactions, period: start && end ? { start: isoDate(start), end: isoDate(end) } : null, fields: shown },
+    detail: { grid, highlights, sections, transactions, period: start && end ? { start: isoDate(start), end: isoDate(end) } : null, fields: shown },
   };
 }
 

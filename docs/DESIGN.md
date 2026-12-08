@@ -256,8 +256,10 @@ original Python categorizer (`LEGACY_CATEGORIZER` + `PARITY_DB`).
 Statements are parsed in-process from the uploaded bytes; nothing is written to disk.
 
 **Choosing a format.** The `statement_format` table (migration 003, managed on the Statement formats
-page) holds one row per file-name pattern and file type. The active format whose pattern occurs in the
-file name (case-insensitive) is used; the longest pattern wins. Formats are data:
+page) holds one row per file-name pattern and file type. The pattern is optional: an empty one means the
+format is only ever chosen by hand, and the unique index skips it (migration 009). Otherwise the active
+format whose pattern occurs in the file name (case-insensitive) is used; the longest pattern wins. When none matches, the import page lets the
+user pick a format and parses the file again with `formatIdx`, which bypasses the name match. Formats are data:
 
 * **CSV** formats name a row parser and its settings (JSON): rows to skip, the column count (or `null`
   to read a header row and find columns by `headerNames`), zero-based column positions, and strptime
@@ -285,13 +287,21 @@ file name (case-insensitive) is used; the longest pattern wins. Formats are data
      space and then by nothing; the row is then skipped;
   5. date a transaction: without a year in the format, the period's end year, then its start year,
      whichever lands inside the period; nothing is dated before the period (and, for bank layouts with an
-     account-number rule, the account number) is found;
+     account-number rule or account sections, the account number) is found;
   6. complete a transaction when a non-zero amount is seen (`everyRow`: the dated line's description plus
      continuation lines; `dayGroups`: held lines plus the amount line's description). With
      `descriptionAfterAmount` (`everyRow` only) the transaction stays open after its amount and takes the
      description lines below it; it is emitted at the next date, at a line with something in the date column
      or a number in another cell (a total), at a page break, or at the end. Layouts saved before the setting
      existed don't have it, which means off.
+
+  Before all that, with account sections (`accountSections`, bank layouts), a row with a cell matching the
+  account number format as a whole is a section heading and nothing else: a new number flushes the open
+  transaction, closes the section (its totals are reconciled against its own transactions) and starts the
+  next with that number and fresh totals; a repeated number (page headers) continues the section. The format
+  compiles from `#`, `?`, escaped literals, optional whitespace and a leading/trailing `*`
+  (`shared/pdf-layout-checks.ts`, shared with the editor along with the check for text containing a character
+  the layout strips, which becomes a warning on every statement read).
 
   Completed transactions become rows for the fixed bank (`account, date, description, debit, credit`) or
   card (`date, description, signed amount`) row settings, and are reconciled against any totals read.
