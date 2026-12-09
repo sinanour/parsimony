@@ -3,6 +3,7 @@ import { accountNumberPattern, readAccountNumber, strippedCharacterIssues, strip
 import { readCsv } from './csv';
 import { extractPdfPages, pageGridRows, type PdfPage } from './pdf-text';
 import { compileDateFormat, hasYear, parseDate, withoutYear, type CalendarDate } from '../../../../shared/date-format';
+import { compileNumberFormat, readAmount } from '../../../../shared/number-format';
 import { isoDate, pyFloat, splitlines } from './python-compat';
 
 /**
@@ -192,22 +193,46 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
     return null;
   };
 
+  /**
+   * The amount format: null reads plain numbers. A stored format that no longer parses (it is validated on
+   * save) is never run: amounts are then read as plain numbers, with a warning.
+   */
+  let amountFormat = t.amountFormat ?? null;
+  if (amountFormat) {
+    try {
+      compileNumberFormat(amountFormat);
+    } catch (e) {
+      warnings.push(`${fileName}: the amount format "${amountFormat}" can't be used (${(e as Error).message}), so amounts were read as plain numbers.`);
+      amountFormat = null;
+    }
+  }
+  /** The amount in a cell: as the amount format says, or a plain number. */
+  const amountIn = (value: string): number | null => (amountFormat ? readAmount(value, amountFormat) : pyFloat(value));
+  /**
+   * The text the row parser gets for an amount cell: as it is for plain numbers (as always), or the number read,
+   * which the row parser can read back, for a format ("28.30 CR" → "-28.3").
+   */
+  const amountText = (value: string, n: number | null) => (amountFormat ? (n === null ? '' : String(n)) : value);
+
   /** The row's amounts as numbers (0 when absent), and the text the row parser gets. */
   const amountsOf = (cell: (i: number) => string) => {
     const a = t.amounts;
     if (a.style === 'split') {
-      const debit = pyFloat(cell(a.debitColumn)) ?? 0;
-      const credit = pyFloat(cell(a.creditColumn)) ?? 0;
-      return { debit, credit, debitText: cell(a.debitColumn), creditText: cell(a.creditColumn), signedText: debit ? cell(a.debitColumn) : credit ? String(-credit) : '' };
+      const debitN = amountIn(cell(a.debitColumn));
+      const creditN = amountIn(cell(a.creditColumn));
+      const debit = debitN ?? 0;
+      const credit = creditN ?? 0;
+      const debitText = amountText(cell(a.debitColumn), debitN);
+      return { debit, credit, debitText, creditText: amountText(cell(a.creditColumn), creditN), signedText: debit ? debitText : credit ? String(-credit) : '' };
     }
-    const n = pyFloat(cell(a.column)) ?? 0;
+    const n = amountIn(cell(a.column)) ?? 0;
     const signed = a.positive === 'debit' ? n : -n;
     return {
       debit: signed > 0 ? signed : 0,
       credit: signed < 0 ? -signed : 0,
       debitText: signed > 0 ? String(signed) : '',
       creditText: signed < 0 ? String(-signed) : '',
-      signedText: a.positive === 'debit' ? cell(a.column) : String(signed),
+      signedText: a.positive === 'debit' && !amountFormat ? cell(a.column) : String(signed),
     };
   };
 
@@ -382,7 +407,7 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
       } else if (open) {
         // What ends a transaction besides a new date: something in the date column ("CONTINUED…"), or a number
         // elsewhere on the line (a total). Text off to the side (a side panel sharing the row) doesn't.
-        const other = row.some((c, i) => c && i !== t.descriptionColumn && (i === t.dateColumn || pyFloat(c) !== null));
+        const other = row.some((c, i) => c && i !== t.descriptionColumn && (i === t.dateColumn || pyFloat(c) !== null || amountIn(c) !== null));
         // Description lines belong to the transaction, before or after its amount.
         if (desc && !other) open.lines.push(desc);
         else if (hasAmount && !open.amounts) {

@@ -4,6 +4,7 @@ import { badRequest, conflict, notFound } from '../../http';
 import type { PdfLayout, PdfLayoutInput, PdfLayoutSpec } from '../../../../shared/types';
 import { accountNumberFormatError } from '../../../../shared/pdf-layout-checks';
 import { hasYear, MAX_DATE_FORMAT_LENGTH } from '../../../../shared/date-format';
+import { MAX_NUMBER_FORMAT_LENGTH, numberFormatError } from '../../../../shared/number-format';
 import { dateFormatIssue } from './legacy-date-format';
 
 /**
@@ -73,6 +74,16 @@ const specSchema = z
         z.object({ style: z.literal('split'), debitColumn: column, creditColumn: column }),
         z.object({ style: z.literal('signed'), column, positive: z.enum(['debit', 'credit']) }),
       ]),
+      amountFormat: z
+        .string()
+        .trim()
+        .max(MAX_NUMBER_FORMAT_LENGTH)
+        .superRefine((f, ctx) => {
+          const message = numberFormatError(f);
+          if (message) ctx.addIssue({ code: 'custom', message });
+        })
+        .nullable()
+        .optional(),
       rowStyle: z.enum(['everyRow', 'dayGroups']),
       descriptionAfterAmount: z.boolean().optional(),
       splitMergedDates: z.boolean(),

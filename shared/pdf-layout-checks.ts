@@ -1,4 +1,5 @@
 import { dateFormatLiterals } from './date-format';
+import { numberFormatLiterals } from './number-format';
 import type { PdfLayoutSpec } from './types';
 
 /*
@@ -88,6 +89,9 @@ export function strippedCharacterIssues(spec: PdfLayoutSpec): StrippedCharacterI
     check('spec.period.dateFormat', 'The statement period’s date format', dateFormatLiterals(spec.period.dateFormat));
   }
   check('spec.transactions.dateFormat', 'The transaction date format', dateFormatLiterals(spec.transactions.dateFormat));
+  // Likewise only the text of an amount format: a thousands separator in it is read whether or not it was removed.
+  const amountFormat = spec.transactions.amountFormat;
+  if (amountFormat) check('spec.transactions.amountFormat', 'The amount format', numberFormatLiterals(amountFormat));
   spec.fields.forEach((f, i) => check(`spec.fields.${i}.labels`, `The labels of field rule ${i + 1}`, f.labels.join('\n')));
   if (spec.accountSections) check('spec.accountSections.numberFormat', 'The account number format', spec.accountSections.numberFormat, /[#?*]/g);
   return issues;

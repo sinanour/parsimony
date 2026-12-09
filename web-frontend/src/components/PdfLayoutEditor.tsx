@@ -39,12 +39,17 @@ import {
   strippedCharacterIssues,
 } from "../../../shared/pdf-layout-checks";
 import { dateFormatError, hasYear } from "../../../shared/date-format";
+import { numberFormatError } from "../../../shared/number-format";
 import { ApiError, api, toSampleFiles } from "../api/client";
 import { useApp } from "../context/AppContext";
 import { BREAKPOINTS, useMediaQuery } from "../hooks/useMediaQuery";
 import { errorMessage, formatMoney, pluralize } from "../utils/format";
 import { EmptyState } from "./common";
 import { DateFormatHelp, dateFormatExampleText } from "./DateFormatHelp";
+import {
+  NumberFormatHelp,
+  numberFormatExampleText,
+} from "./NumberFormatHelp";
 import type { Parity } from "./PdfPreview";
 
 /** The page preview, with pdf.js: loaded only once the editor has a sample to show. */
@@ -172,6 +177,9 @@ interface Draft {
   creditColumn: string;
   signedColumn: string;
   positive: "debit" | "credit";
+  /** `plain`: signed numbers. `custom`: an Excel number format, kept while plain is picked. */
+  amountParsing: "plain" | "custom";
+  amountFormat: string;
   rowStyle: "everyRow" | "dayGroups";
   descriptionAfterAmount: boolean;
   splitMergedDates: boolean;
@@ -208,6 +216,8 @@ function toDraft(l: PdfLayoutInput): Draft {
     creditColumn: a.style === "split" ? oneBased(a.creditColumn) : "",
     signedColumn: oneBased(a.style === "split" ? a.debitColumn : a.column),
     positive: a.style === "signed" ? a.positive : "debit",
+    amountParsing: t.amountFormat ? "custom" : "plain",
+    amountFormat: t.amountFormat ?? "",
     rowStyle: t.rowStyle,
     descriptionAfterAmount: t.descriptionAfterAmount ?? false,
     splitMergedDates: t.splitMergedDates,
@@ -264,6 +274,8 @@ function toSpec(d: Draft): PdfLayoutSpec {
               column: col(d.signedColumn),
               positive: d.positive,
             },
+      amountFormat:
+        d.amountParsing === "custom" ? d.amountFormat.trim() : null,
       rowStyle: d.rowStyle,
       descriptionAfterAmount:
         d.rowStyle === "everyRow" && d.descriptionAfterAmount,
@@ -320,6 +332,10 @@ function validate(d: Draft): Record<string, string> {
 
   const tf = dateFormatError(d.dateFormat, "dayAndMonth");
   if (tf) e["spec.transactions.dateFormat"] = tf;
+  if (d.amountParsing === "custom") {
+    const nf = numberFormatError(d.amountFormat);
+    if (nf) e["spec.transactions.amountFormat"] = nf;
+  }
   const cells = cellCount(d);
   const columns: [string, string][] = [
     ["spec.transactions.dateColumn", d.dateColumn],
@@ -381,7 +397,7 @@ const SHOWN = [
   /^spec\.grid\.rowSnap$/,
   /^spec\.stripCharacters$/,
   /^spec\.period(\.(prefix|separator|dateFormat))?$/,
-  /^spec\.transactions\.(dateColumn|dateFormat|descriptionColumn|amounts\.(debitColumn|creditColumn|column)|splitMergedDates|descriptionAfterAmount)$/,
+  /^spec\.transactions\.(dateColumn|dateFormat|descriptionColumn|amounts\.(debitColumn|creditColumn|column)|amountFormat|splitMergedDates|descriptionAfterAmount)$/,
   /^spec\.fields\.\d+\.labels(\.\d+)?$/,
   /^spec\.fields\.\d+\.combine$/,
   /^spec\.accountSections(\.numberFormat)?$/,
@@ -1497,6 +1513,50 @@ export function PdfLayoutEditor({
               </FormField>
             </ColumnLayout>
           )}
+          <ColumnLayout columns={2}>
+            <FormField label="Amounts are written as">
+              <RadioGroup
+                value={d.amountParsing}
+                onChange={(e) =>
+                  set({
+                    amountParsing: e.detail.value as Draft["amountParsing"],
+                  })
+                }
+                items={[
+                  {
+                    value: "plain",
+                    label: "Plain numbers",
+                    description: "Such as 1234.56 and -28.30.",
+                  },
+                  {
+                    value: "custom",
+                    label: "A custom number format",
+                    description:
+                      "For negative amounts in parentheses, marked CR, and so on.",
+                  },
+                ]}
+              />
+            </FormField>
+            {d.amountParsing === "custom" && (
+              <FormField
+                label="Number format"
+                info={<NumberFormatHelp />}
+                constraintText={
+                  numberFormatExampleText(d.amountFormat) ??
+                  "Excel number codes, e.g. 0.00;0.00 \"CR\" or #,##0.00;(#,##0.00)."
+                }
+                errorText={err("spec.transactions.amountFormat")}
+                warningText={warn("spec.transactions.amountFormat")}
+              >
+                <Input
+                  value={d.amountFormat}
+                  onChange={(e) => set({ amountFormat: e.detail.value })}
+                  placeholder='e.g. 0.00;0.00 "CR"'
+                  nativeInputAttributes={{ maxLength: 100 }}
+                />
+              </FormField>
+            )}
+          </ColumnLayout>
           <FormField label="Rows" stretch>
             <Tiles
               value={d.rowStyle}

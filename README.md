@@ -245,6 +245,9 @@ screen the settings come first and the sample below them. Every part of the layo
   This is needed when transaction dates have no year.
 * **Transactions**: the date column and format, the description column, the amount columns, and the
   row style: either *every transaction has its own date*, or *a date starts a day's transactions*.
+  Amounts are plain numbers (`1234.56`, `-28.30`) unless the statement writes them otherwise: a custom
+  number format in Microsoft Excel's codes then says how, e.g. `0.00;0.00 "CR"` for credits marked "CR" or
+  `#,##0.00;(#,##0.00)` for negatives in parentheses. The ⓘ button next to the field explains the codes.
 * **Statement fields**: label rules that read the account number and the total debits and credits.
 * **Accounts**: for statements that hold several accounts (chequing, savings, a child's account…), each
   under its own account number, the format of that number, e.g. `############ (###)` (`#` is a digit).

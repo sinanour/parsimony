@@ -341,7 +341,7 @@ export interface PdfPeriodSpec {
   prefix: string;
   /** The word between the two dates, e.g. "to". */
   separator: string;
-  /** strptime format of a date with its year (the start date may leave the year out), e.g. "%B %d %Y". */
+  /** Excel date format of a date with its year (the start date may leave the year out), e.g. "mmmm d yyyy". */
   dateFormat: string;
 }
 
@@ -369,10 +369,17 @@ export type PdfAmountSpec =
 export interface PdfTransactionSpec {
   /** Zero-based cell index of the date. */
   dateColumn: number;
-  /** strptime format; without a year (e.g. "%d %b"), dates take the year that puts them inside the statement period. */
+  /** Excel date format; without a year (e.g. "d mmm"), dates take the year that puts them inside the statement period. */
   dateFormat: string;
   descriptionColumn: number;
   amounts: PdfAmountSpec;
+  /**
+   * How amount cells are written, as an Excel number format (see shared/number-format.ts), e.g.
+   * `0.00;0.00 "CR"` for credits marked "CR", or `#,##0.00;(#,##0.00)` for negatives in parentheses. Amounts
+   * written as negative are read as negative numbers, then taken as debits or credits as `amounts` says.
+   * Absent (in layouts saved before it existed) or null: plain numbers, with an optional leading "-".
+   */
+  amountFormat?: string | null;
   /**
    * `everyRow`: every transaction starts on a line with its own date; its description may continue on the
    * lines below, up to the amount, and lines after the amount are ignored.

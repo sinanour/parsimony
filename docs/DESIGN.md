@@ -53,7 +53,7 @@ Why these choices:
 | `services/backup.ts` | `VACUUM INTO` snapshots with pruning. |
 | `services/demo-data.ts` | The fictional dataset used by tests and `npm run demo-data`. |
 | `cli/users.ts` | `list`, `create`, `reset-password` and `set-role` from a shell. |
-| `services/statements/` | Statement parsing (§2.6): `formats.ts` (the `statement_format` table, validation, matching), `parsers.ts` (card and bank row parsers), `csv.ts`, `pdf-text.ts` (positioned text lines and the cell grid), `pdf-engine.ts` (the generic PDF engine), `pdf-layouts.ts` (the `pdf_layout` table and its validation), `pdf-analyzer.ts` (infers a layout from sample PDFs), `python-compat.ts`, `legacy-date-format.ts` (the former Python-style date formats, for migration 010 and API hints). Date formats themselves are in `shared/date-format.ts`, shared with the web app. |
+| `services/statements/` | Statement parsing (§2.6): `formats.ts` (the `statement_format` table, validation, matching), `parsers.ts` (card and bank row parsers), `csv.ts`, `pdf-text.ts` (positioned text lines and the cell grid), `pdf-engine.ts` (the generic PDF engine), `pdf-layouts.ts` (the `pdf_layout` table and its validation), `pdf-analyzer.ts` (infers a layout from sample PDFs), `python-compat.ts`, `legacy-date-format.ts` (the former Python-style date formats, for migration 010 and API hints). Date formats themselves are in `shared/date-format.ts`, and a PDF layout's amount number formats in `shared/number-format.ts`, both shared with the web app. |
 
 ### 2.2 Startup
 
@@ -314,6 +314,17 @@ user pick a format and parses the file again with `formatIdx`, which bypasses th
 
   Completed transactions become rows for the fixed bank (`account, date, description, debit, credit`) or
   card (`date, description, signed amount`) row settings, and are reconciled against any totals read.
+  Amount cells are plain numbers (as `float()` reads them), or, when `transactions.amountFormat` is set, read
+  with that Excel number format (`shared/number-format.ts`): `0` `#` `?` digit placeholders (mandatory,
+  optional, optional padded with a space), `.` and `,` (thousands separators are read whether or not the
+  cell has them), up to four sections `positive;negative;zero;text` (one section: negatives have a leading
+  `-`; a negative section such as `(0.00)` or `0.00 "CR"` reads as negative; the zero section reads only zero;
+  the text section is ignored), quoted or escaped text matched ignoring case, `_x`/`*x` and spaces as optional
+  whitespace, `[Red]` ignored, `[$€-…]` as text, and `General`. Formats that can't be read back (percent,
+  scaling commas, fractions, scientific, conditions, a negative section identical to the positive one) are
+  refused. With a format the row parser gets the number read (`"28.30 CR"` → `-28.3`), not the cell's text.
+  Each section is one bounded number between literals, anchored, and cells over 40 characters are rejected
+  first. A stored format that no longer parses is never run: amounts are read as plain numbers, with a warning.
   Patterns are only ever built from escaped literals and the bounded date directives (literal words
   tolerate optional spaces between characters, for words the grid splits), and matched text is capped at
   2,000 characters, so no layout can make matching run away. The two RBC layouts are seeded as such

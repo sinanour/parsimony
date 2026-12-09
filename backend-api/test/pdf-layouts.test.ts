@@ -73,8 +73,11 @@ const cuFeb = () =>
     ['1,857.80', '2,501.05'],
   );
 
-/** A card statement: "Mar 1, 2026 - Mar 31, 2026", one date per transaction, wrapped descriptions, a signed amount. */
-function cardPdf(): Buffer {
+/**
+ * A card statement: "Mar 1, 2026 - Mar 31, 2026", one date per transaction, wrapped descriptions, a signed amount.
+ * `payment` is how the payment's amount is printed.
+ */
+function cardPdf(payment = '-200.00'): Buffer {
   const items: PdfText[] = [
     [40, 760, 12, 'Example Card Services'],
     [40, 742, H, 'Statement period: Mar 1, 2026 - Mar 31, 2026'],
@@ -88,7 +91,7 @@ function cardPdf(): Buffer {
   ];
   const tx: [string, string, string | null][] = [
     ['Mar 03', 'GROCERY STORE #12', '45.10'],
-    ['Mar 07', 'PAYMENT RECEIVED THANK YOU', '-200.00'],
+    ['Mar 07', 'PAYMENT RECEIVED THANK YOU', payment],
     ['Mar 12', 'ONLINE BOOKS', null],
     ['', 'ORDER 5521', '30.40'],
     ['Mar 21', 'CINEMA', '20.00'],
@@ -445,6 +448,32 @@ describe('PDF layout analysis', () => {
     assert.deepEqual(sample.warnings, []);
   });
 
+  test('reads amounts in a custom number format: credits marked CR, or in parentheses', async () => {
+    const spec = pdfLayoutSpec.parse(analyzePdfSamples([await load('Example Card March.pdf', cardPdf())]).spec);
+    const expected = [
+      ['2026-03-03', 'GROCERY STORE #12', 45.1, null],
+      ['2026-03-07', 'PAYMENT RECEIVED THANK YOU', null, 200],
+      ['2026-03-12', 'ONLINE BOOKS ORDER 5521', 30.4, null],
+      ['2026-03-21', 'CINEMA', 20, null],
+    ];
+    const cr = await load('x.pdf', cardPdf('200.00 CR'));
+    // As plain numbers, "200.00 CR" isn't an amount: the payment's line is taken for more of its description.
+    assert.notDeepEqual(txOf(spec, cr), expected);
+    const withFormat = (amountFormat: string) => ({ ...spec, transactions: { ...spec.transactions, amountFormat } });
+    assert.deepEqual(txOf(withFormat('0.00;0.00 "CR"'), cr), expected);
+    const r = applyLayout(withFormat('0.00;0.00 "CR"'), cr.pages, 'x.pdf');
+    assert.deepEqual(r.warnings, []);
+    // The row parser gets numbers it can read, not the text as printed.
+    assert.deepEqual(r.rows[1], ['2026-03-07', 'PAYMENT RECEIVED THANK YOU', '-200']);
+    assert.deepEqual(txOf(withFormat('#,##0.00;(#,##0.00)'), await load('x.pdf', cardPdf('(200.00)'))), expected);
+    // Plain numbers still read with a one-section format, which reads a leading "-" as Excel writes it.
+    assert.deepEqual(txOf(withFormat('#,##0.00'), await load('x.pdf', cardPdf())), expected);
+    // A stored format that no longer parses is never run: amounts are read as plain numbers, with a warning.
+    const broken = applyLayout(withFormat('0.00 CR'), (await load('x.pdf', cardPdf())).pages, 'x.pdf');
+    assert.equal(broken.detail.transactions.length, 4);
+    assert.match(broken.warnings[0], /the amount format "0.00 CR" can't be used .* read as plain numbers/);
+  });
+
   test('infers a card layout around a side panel, reference lines and a payment stub', async () => {
     const a = analyzePdfSamples([await load('Example Visa 2026-11.pdf', sidePanelCardPdf())]);
     const s = pdfLayoutSpec.parse(a.spec);
@@ -547,6 +576,12 @@ describe('PDF layout account sections and checks', () => {
     assert.deepEqual(issues({ stripCharacters: 'T', period: { ...period, dateFormat: 'yyyy-mm-dd"T"' } }), [['spec.period.dateFormat', 'T']]);
     assert.deepEqual(issues({ stripCharacters: '()', accountSections: { numberFormat: '######## (###)' } }), [['spec.accountSections.numberFormat', '()']]);
     assert.deepEqual(issues({ stripCharacters: '' , period }), []);
+    // In an amount format, only quoted and plain text: the thousands separator and decimal point aren't.
+    const amounts = (amountFormat: string) => ({ transactions: { ...spec.transactions, amountFormat } });
+    const amountIssues = (stripCharacters: string, amountFormat: string) =>
+      issues({ stripCharacters, ...amounts(amountFormat) }).filter(([p]) => p === 'spec.transactions.amountFormat');
+    assert.deepEqual(amountIssues(',$', '#,##0.00;(#,##0.00)'), []);
+    assert.deepEqual(amountIssues(',$()', '"$"#,##0.00;(#,##0.00)'), [['spec.transactions.amountFormat', '$()']]);
     // Reading a statement with such a layout says so.
     const r = applyLayout({ ...spec, stripCharacters: ',$', period }, [], 'x.pdf');
     assert.ok(
@@ -673,6 +708,8 @@ describe('PDF layouts API', () => {
     await bad((s) => ({ ...s, period: { prefix: '', separator: 'to', dateFormat: 'mmm d' } }), 'spec.period.dateFormat');
     await bad((s) => ({ ...s, transactions: { ...s.transactions, dateFormat: 'mmm q' } }), 'spec.transactions.dateFormat');
     await bad((s) => ({ ...s, transactions: { ...s.transactions, dateFormat: '%b %d' } }), 'spec.transactions.dateFormat');
+    await bad((s) => ({ ...s, transactions: { ...s.transactions, amountFormat: '0.00 CR' } }), 'spec.transactions.amountFormat');
+    await bad((s) => ({ ...s, transactions: { ...s.transactions, amountFormat: '0.00;0.00' } }), 'spec.transactions.amountFormat');
     await bad((s) => ({ ...s, fields: [{ ...s.fields[0], labels: [] }] }), 'spec.fields.0.labels');
     await bad((s) => ({ ...s, stripCharacters: '1' }), 'spec.stripCharacters');
     await bad((s) => ({ ...s, transactions: { ...s.transactions, rowStyle: 'dayGroups', descriptionAfterAmount: true } }), 'spec.transactions.descriptionAfterAmount');
