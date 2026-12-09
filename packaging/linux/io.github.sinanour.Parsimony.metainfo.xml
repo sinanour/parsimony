@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.sinanour.Parsimony</id>
+  <name>Parsimony</name>
+  <summary>Self-hosted bookkeeping</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.sinanour">
+    <name>The Parsimony contributors</name>
+  </developer>
+  <description>
+    <p>
+      Accounts, bills, statement imports, categorization rules and reports. Parsimony runs a small server on
+      your computer and opens in your web browser; your data stays in the app's own folder.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.sinanour.Parsimony.desktop</launchable>
+  <url type="homepage">https://github.com/sinanour/parsimony</url>
+  <categories>
+    <category>Office</category>
+    <category>Finance</category>
+  </categories>
+  <content_rating type="oars-1.1" />
+</component>

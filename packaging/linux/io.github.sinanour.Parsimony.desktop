@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Parsimony
+GenericName=Bookkeeping
+Comment=Self-hosted bookkeeping: accounts, bills, statement imports and reports
+Exec=parsimony app
+Icon=io.github.sinanour.Parsimony
+Terminal=false
+Categories=Office;Finance;
+Keywords=accounting;bookkeeping;budget;finance;

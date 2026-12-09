@@ -1,6 +1,6 @@
 {
   "name": "parsimony",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "description": "Self-hosted bookkeeping: accounts, bills, statement imports, categorization rules and reports",
   "license": "MIT",
@@ -17,6 +17,7 @@
     "start": "npm run build && npm run start -w backend-api",
     "build:binary": "node scripts/build-binary.mjs",
     "smoke:binary": "node scripts/smoke-binary.mjs",
+    "build:installer": "node scripts/build-installer.mjs",
     "test": "npm test -w backend-api && npm test --prefix deployment",
     "typecheck": "npm run typecheck -w backend-api && npm run typecheck -w web-frontend",
     "users": "npm run users -w backend-api --",

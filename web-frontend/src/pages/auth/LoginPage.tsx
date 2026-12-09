@@ -74,7 +74,10 @@ function SignInForm() {
 
 function SetupForm() {
   const { setup } = useAuth();
-  const [form, setForm] = useState({ setupCode: '', displayName: '', email: '', password: '', confirm: '' });
+  const [form, setForm] = useState({
+    // The desktop app (`parsimony app`) opens this page with the setup code in the address.
+    setupCode: new URLSearchParams(window.location.search).get('setup') ?? '',
+    displayName: '', email: '', password: '', confirm: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [submitted, setSubmitted] = useState(false);

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Parsimony.app. scripts/build-installer.mjs fills in the version. -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>io.github.sinanour.Parsimony</string>
+  <key>CFBundleName</key>
+  <string>Parsimony</string>
+  <key>CFBundleDisplayName</key>
+  <string>Parsimony</string>
+  <key>CFBundleExecutable</key>
+  <string>parsimony</string>
+  <key>CFBundleIconFile</key>
+  <string>Parsimony</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleShortVersionString</key>
+  <string>@VERSION@</string>
+  <key>CFBundleVersion</key>
+  <string>@VERSION@</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.finance</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>13.5</string>
+  <!-- The server has no windows: it runs in the background and the app opens it in the browser. -->
+  <key>LSUIElement</key>
+  <true/>
+</dict>
+</plist>

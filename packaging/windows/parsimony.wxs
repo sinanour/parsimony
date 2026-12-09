@@ -1,0 +1,34 @@
+<!-- Windows Installer package, built with WiX Toolset 5 by scripts/build-installer.mjs:
+     wix build parsimony.wxs -arch x64 -d Version=1.2.3 -d Binary=…\parsimony.exe -d Icon=…\parsimony.ico -d License=…\LICENSE -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!-- Never change the UpgradeCode: it is how a newer package finds and replaces an older one. -->
+  <Package Name="Parsimony" Manufacturer="Parsimony" Version="$(Version)" UpgradeCode="E81467CE-ED37-4520-9D02-908A1611C3D3" Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Parsimony is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="parsimony.ico" SourceFile="$(Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="parsimony.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/sinanour/parsimony" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Parsimony">
+        <Component Id="Executable">
+          <File Id="ParsimonyExe" Source="$(Binary)" Name="parsimony.exe" KeyPath="yes" />
+          <!-- So that `parsimony app users list` and the other commands work from a terminal. -->
+          <Environment Id="Path" Name="PATH" Value="[INSTALLFOLDER]" Action="set" Part="last" System="yes" Permanent="no" />
+        </Component>
+        <Component Id="License">
+          <File Id="LicenseTxt" Source="$(License)" Name="LICENSE.txt" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenuShortcut">
+        <!-- The server runs in this console window, and stops when it is closed. -->
+        <Shortcut Id="Parsimony" Name="Parsimony" Description="Start Parsimony and open it in the browser" Target="[#ParsimonyExe]" Arguments="app" WorkingDirectory="INSTALLFOLDER" Icon="parsimony.ico" />
+        <RegistryValue Root="HKMU" Key="Software\Parsimony" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+  </Package>
+</Wix>

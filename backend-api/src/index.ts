@@ -59,9 +59,14 @@ if (!app.auth.passwordResetEnabled && config.smtp && !config.publicUrl) {
   console.warn('SMTP is configured but PUBLIC_URL is not; password reset by email stays disabled.');
 }
 
-app.server.listen(config.port, config.host, () => {
-  console.log(`Parsimony API listening on http://${config.host}:${config.port} (database: ${config.dbPath})`);
-});
+/** Resolves once the server accepts connections (bin.ts then opens the browser). */
+export const listening = new Promise<void>((resolve) =>
+  app.server.listen(config.port, config.host, () => {
+    console.log(`Parsimony API listening on http://${config.host}:${config.port} (database: ${config.dbPath})`);
+    resolve();
+  }),
+);
+export const setupCode = app.setupCode;
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.on(sig, () => {

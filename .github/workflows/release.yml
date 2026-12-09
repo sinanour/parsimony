@@ -1,7 +1,8 @@
-# Builds the standalone Parsimony binaries (scripts/build-binary.mjs) for Linux, macOS and Windows when a version
-# tag (v1.2.3) is pushed, and attaches them to that tag's GitHub release, creating the release if needed.
-# Run it by hand (workflow_dispatch) to build the binaries as workflow artifacts without releasing anything.
-name: Release binaries
+# Builds the standalone Parsimony binary (scripts/build-binary.mjs) on Linux, macOS and Windows when a version tag
+# (v1.2.3) is pushed, packages it as an installer for each (scripts/build-installer.mjs: Flatpak, DMG, MSI), and
+# attaches the installers to that tag's GitHub release, creating the release if needed.
+# Run it by hand (workflow_dispatch) to build the installers as workflow artifacts without releasing anything.
+name: Release installers
 
 on:
   push:
@@ -29,8 +30,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: linux-x64, runner: ubuntu-latest }
-          - { target: linux-arm64, runner: ubuntu-24.04-arm }
+          - { target: linux-x86_64, runner: ubuntu-latest }
+          - { target: linux-aarch64, runner: ubuntu-24.04-arm }
           - { target: macos-arm64, runner: macos-latest }
           - { target: macos-x64, runner: macos-15-intel }
           - { target: windows-x64, runner: windows-latest }
@@ -50,26 +51,24 @@ jobs:
       # The version comes from the tag (GITHUB_REF_NAME), or backend-api/package.json on a manual run.
       - run: npm run build:binary
       - run: npm run smoke:binary
+      - name: Install packaging tools
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update -q && sudo apt-get install -yq flatpak flatpak-builder
+          elif [[ "$RUNNER_OS" == Windows ]]; then
+            dotnet tool install --global wix --version 5.0.2
+            echo "$USERPROFILE\\.dotnet\\tools" >> "$GITHUB_PATH"
+          fi
+      # A Flatpak bundle on Linux, a DMG on macOS, an MSI on Windows (scripts/build-installer.mjs).
       - name: Package
-        id: package
         run: |
           version="${GITHUB_REF_NAME}"
           [[ "$GITHUB_REF_TYPE" == tag ]] || version="$(./build/binary/parsimony* --version)-${GITHUB_SHA::7}"
-          name="parsimony-${version}-${{ matrix.target }}"
-          mkdir -p "dist-release/$name"
-          cp build/binary/parsimony* LICENSE "dist-release/$name/"
-          cd dist-release
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            7z a -tzip "$name.zip" "$name" > /dev/null
-            echo "file=dist-release/$name.zip" >> "$GITHUB_OUTPUT"
-          else
-            tar -czf "$name.tar.gz" "$name"
-            echo "file=dist-release/$name.tar.gz" >> "$GITHUB_OUTPUT"
-          fi
+          npm run build:installer -- --name "parsimony-${version}-${{ matrix.target }}"
       - uses: actions/upload-artifact@v4
         with:
           name: parsimony-${{ matrix.target }}
-          path: ${{ steps.package.outputs.file }}
+          path: build/installer/parsimony-*
           if-no-files-found: error
 
   release:
@@ -93,6 +92,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          # Re-running the workflow for a tag replaces the binaries on its existing release.
+          # Re-running the workflow for a tag replaces the installers on its existing release.
           gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
           gh release upload "$TAG" release/* --clobber

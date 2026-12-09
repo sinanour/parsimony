@@ -31,7 +31,8 @@ backend-api/    API server, SQLite migrations, auth, statement parsers, tests
 web-frontend/   React single-page app
 deployment/     Dockerfiles, nginx, Compose (+ Caddy), a CLI that deploys over SSH, and Fly.io Sprite scripts
 shared/         API types used by both sides
-scripts/        Building and smoke-testing the standalone binary
+scripts/        Building and smoke-testing the standalone binary, and packaging it as installers
+packaging/      Flatpak manifest, macOS app bundle and Windows Installer sources for those installers
 docs/           Specification, design and README screenshots
 ```
 
@@ -115,11 +116,47 @@ docker run -d -p 127.0.0.1:3001:3001 -v parsimony-data:/data ghcr.io/sinanour/pa
 Put it behind something that terminates HTTPS before exposing it; the Compose + Caddy setup does that
 for you.
 
-### Standalone binary
+### Desktop installers
 
-Each [release](https://github.com/sinanour/parsimony/releases) includes a single executable for Linux
-(x64, arm64), macOS (Apple Silicon, Intel) and Windows (x64). Each executable contains the server, the
-web app and Node.js, so the machine needs nothing installed. Download and unpack one, then run it:
+Each [release](https://github.com/sinanour/parsimony/releases) includes an installer for Linux
+(a Flatpak bundle for x86_64 and aarch64), macOS (a DMG for Apple Silicon and Intel) and Windows (an
+MSI for x64). Each one carries the server, the web app and Node.js, so the machine needs nothing else.
+
+| Platform | Install | Start |
+| -------- | ------- | ----- |
+| Linux | `flatpak install --user parsimony-<version>-linux-x86_64.flatpak` | **Parsimony** in the app menu |
+| macOS | Open the DMG and drag **Parsimony** to Applications | **Parsimony** in Applications |
+| Windows | Run the MSI | **Parsimony** in the Start menu |
+
+Starting it runs the server on http://127.0.0.1:3001 and opens it in your browser; on a new
+installation the setup form already holds the one-time setup code. Starting it again while it runs just
+opens the browser. The app keeps its `.env`, database and backups in its own folder:
+
+| Platform | Folder |
+| -------- | ------ |
+| Linux | `~/.var/app/io.github.sinanour.Parsimony/data/parsimony` |
+| macOS | `~/Library/Application Support/Parsimony` |
+| Windows | `%LOCALAPPDATA%\Parsimony` |
+
+On Windows the server runs in a console window; close it to stop Parsimony. On macOS and Linux it runs
+in the background: stop it with `pkill -x parsimony` or `flatpak kill io.github.sinanour.Parsimony`.
+
+The command-line tools work on that folder through `parsimony app`:
+
+```bash
+parsimony app users list                                     # Windows (the MSI puts parsimony on the PATH)
+/Applications/Parsimony.app/Contents/MacOS/parsimony app users list   # macOS
+flatpak run io.github.sinanour.Parsimony users list         # Linux
+```
+
+The installers aren't notarized by Apple or signed for Windows. On macOS, run
+`xattr -dr com.apple.quarantine /Applications/Parsimony.app` once after installing. On Windows, choose
+**More info → Run anyway** when SmartScreen stops the installer.
+
+### Building the binary and installers
+
+`parsimony` is a single executable with the server, the web app and Node.js. Run on its own, it
+behaves like `npm start`:
 
 ```bash
 ./parsimony                  # serves everything on http://127.0.0.1:3001
@@ -128,25 +165,23 @@ web app and Node.js, so the machine needs nothing installed. Download and unpack
 ./parsimony --help
 ```
 
-Settings come from the environment and from a `.env` file in the **current directory**. Relative
+Settings then come from the environment and from a `.env` file in the **current directory**. Relative
 paths, including the default `DATA_DIR` (`./data`), are resolved against the current directory too.
-To run it in the background, wrap it in a systemd unit, a launchd agent or a Windows service.
 
-The binaries aren't notarized by Apple or signed for Windows. On macOS, run
-`xattr -d com.apple.quarantine parsimony` once after downloading. On Windows, choose
-**More info → Run anyway** the first time.
-
-To build one for the computer you're on (needs Node.js 26+):
+To build the binary and the installer for the computer you're on (needs Node.js 26+; on Linux also
+`flatpak` and `flatpak-builder`, on Windows the [WiX Toolset 5](https://wixtoolset.org) `wix` command):
 
 ```bash
 npm install
 npm run build:binary         # → build/binary/parsimony (parsimony.exe on Windows)
 npm run smoke:binary         # starts it against an empty directory and checks it works
+npm run build:installer      # → build/installer/parsimony-<version>-<os>-<arch>.flatpak, .dmg or .msi
 ```
 
 Pushing a version tag (`git tag v1.2.3 && git push origin v1.2.3`) runs
 [.github/workflows/release.yml](.github/workflows/release.yml). It builds and smoke-tests the binary
-on each platform, then attaches the archives and a `SHA256SUMS.txt` file to that tag's GitHub release.
+on each platform, packages it as that platform's installer, then attaches the installers and a
+`SHA256SUMS.txt` file to that tag's GitHub release.
 
 ## Configuration
 

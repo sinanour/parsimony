@@ -1,0 +1,27 @@
+# Flatpak manifest. scripts/build-installer.mjs copies it, with the binary, desktop entry, metainfo and icons,
+# into build/installer/work/ and builds a single-file bundle from there.
+id: io.github.sinanour.Parsimony
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+command: parsimony
+finish-args:
+  # The server listens on 127.0.0.1, which the browser outside the sandbox can reach only on the host's network.
+  - --share=network
+modules:
+  - name: parsimony
+    buildsystem: simple
+    build-options:
+      # Stripping would remove the application that the Node.js single executable carries.
+      strip: false
+      no-debuginfo: true
+    build-commands:
+      - install -Dm755 parsimony /app/bin/parsimony
+      - install -Dm644 io.github.sinanour.Parsimony.desktop /app/share/applications/io.github.sinanour.Parsimony.desktop
+      - install -Dm644 io.github.sinanour.Parsimony.metainfo.xml /app/share/metainfo/io.github.sinanour.Parsimony.metainfo.xml
+      - install -Dm644 parsimony-icon.svg /app/share/icons/hicolor/scalable/apps/io.github.sinanour.Parsimony.svg
+      - for size in 16 24 32 48 64 128 256; do install -Dm644 parsimony-$size.png /app/share/icons/hicolor/${size}x${size}/apps/io.github.sinanour.Parsimony.png; done
+      - install -Dm644 LICENSE /app/share/licenses/io.github.sinanour.Parsimony/LICENSE
+    sources:
+      - type: dir
+        path: files
