@@ -3,8 +3,8 @@ import type { Db } from '../../db';
 import { badRequest, conflict, notFound } from '../../http';
 import type { PdfLayout, PdfLayoutInput, PdfLayoutSpec } from '../../../../shared/types';
 import { accountNumberFormatError } from '../../../../shared/pdf-layout-checks';
-import { hasYear, withoutYear } from './pdf-engine';
-import { compileDateFormat } from './python-compat';
+import { hasYear, MAX_DATE_FORMAT_LENGTH } from '../../../../shared/date-format';
+import { dateFormatIssue } from './legacy-date-format';
 
 /**
  * PDF layouts: the parsing metadata for one family of PDF statements, stored in `pdf_layout` and read by the
@@ -13,20 +13,16 @@ import { compileDateFormat } from './python-compat';
 
 export const LAYOUT_LIMITS = { name: 200, description: 1_000, label: 200, labels: 10, rules: 20, stops: 30, keyLength: 60 } as const;
 
-/** A strptime format the engine can use: it compiles, and has a day and a month. */
-const dateFormat = (what: string) =>
+/** An Excel-style date format the engine can use: it's valid, and has a day and a month (and a year, when `withYear`). */
+const dateFormat = (withYear: boolean) =>
   z
     .string()
     .trim()
     .min(1, 'is required')
-    .max(100)
+    .max(MAX_DATE_FORMAT_LENGTH)
     .superRefine((f, ctx) => {
-      try {
-        compileDateFormat(f);
-      } catch (e) {
-        return ctx.addIssue({ code: 'custom', message: (e as Error).message });
-      }
-      if (!/%d/.test(f) || !/%[bBm]/.test(f)) ctx.addIssue({ code: 'custom', message: `${what} needs a day (%d) and a month (%b, %B or %m)` });
+      const message = dateFormatIssue(f, withYear ? 'dayMonthAndYear' : 'dayAndMonth');
+      if (message) ctx.addIssue({ code: 'custom', message });
     });
 
 const column = z.number().int().min(0).max(LAYOUT_LIMITS.stops);
@@ -65,13 +61,13 @@ const specSchema = z
       .object({
         prefix: text(0),
         separator: text(1),
-        dateFormat: dateFormat('The period date format').refine(hasYear, 'The period date format needs a year (%Y or %y)'),
+        dateFormat: dateFormat(true),
       })
       .nullable(),
     fields: z.array(fieldRule).max(LAYOUT_LIMITS.rules),
     transactions: z.object({
       dateColumn: column,
-      dateFormat: dateFormat('The transaction date format'),
+      dateFormat: dateFormat(false),
       descriptionColumn: column,
       amounts: z.discriminatedUnion('style', [
         z.object({ style: z.literal('split'), debitColumn: column, creditColumn: column }),
@@ -120,7 +116,6 @@ const specSchema = z
       issue(['transactions', 'descriptionAfterAmount'], 'Only for statements where every transaction has its own date');
     }
     if (t.splitMergedDates && t.dateColumn >= t.descriptionColumn) issue(['transactions', 'splitMergedDates'], 'Needs the date column before the description');
-    if (s.period && withoutYear(s.period.dateFormat) === s.period.dateFormat) issue(['period', 'dateFormat'], 'needs a year (%Y or %y)');
     if (s.accountSections && s.kind !== 'bank') issue(['accountSections'], 'Only bank statements can hold several accounts');
   });
 

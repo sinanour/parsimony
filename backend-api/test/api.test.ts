@@ -41,7 +41,7 @@ describe('migrations', () => {
   test('the baseline leaves an existing database untouched', () => {
     const file = path.join(t.dir, 'legacy.sqlite');
     const legacy = new Db(file);
-    legacy.raw.exec(fs.readFileSync(listMigrations()[0].file, 'utf8'));
+    legacy.raw.exec(fs.readFileSync(listMigrations()[0].file!, 'utf8'));
     legacy.raw.exec(`DELETE FROM huquq_date_range; INSERT INTO huquq_date_range VALUES ('2020-01-01', '2021-01-01');
       INSERT INTO account (name) VALUES ('Legacy');`);
     assert.deepEqual(migrate(legacy), listMigrations().map((m) => m.id));

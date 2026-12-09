@@ -247,7 +247,7 @@ describe('migration 007', () => {
     try {
       db.raw.exec(`CREATE TABLE schema_migrations (id TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))`);
       for (const m of listMigrations().filter((m) => m.id < '007')) {
-        db.raw.exec(fs.readFileSync(m.file, 'utf8'));
+        db.raw.exec(fs.readFileSync(m.file!, 'utf8'));
         db.run('INSERT INTO schema_migrations (id) VALUES (?)', [m.id]);
       }
       db.run(`INSERT INTO app_user (user_id, email, password_hash, role) VALUES (1, 'a@example.test', 'h', 'ADMINISTRATOR')`);

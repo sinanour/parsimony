@@ -229,7 +229,7 @@ describe('migration 005', () => {
     try {
       db.raw.exec(`CREATE TABLE schema_migrations (id TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))`);
       for (const m of listMigrations().filter((m) => m.id < '005')) {
-        db.raw.exec(fs.readFileSync(m.file, 'utf8'));
+        db.raw.exec(fs.readFileSync(m.file!, 'utf8'));
         db.run('INSERT INTO schema_migrations (id) VALUES (?)', [m.id]);
       }
       const revokedAt = Date.parse('2026-01-01T00:00:10.000Z') / 1000; // whole seconds, as before

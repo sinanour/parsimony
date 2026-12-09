@@ -11,33 +11,34 @@ import { readCsv } from '../src/services/statements/csv';
 import { formatForFile } from '../src/services/statements/formats';
 import { parseStatementFile } from '../src/services/statements';
 import { parseRows, type RowParseContext } from '../src/services/statements/parsers';
-import { capwords, pyFloat, strptime } from '../src/services/statements/python-compat';
+import { capwords, pyFloat } from '../src/services/statements/python-compat';
+import { parseDate } from '../../shared/date-format';
 import type { StatementFormatInput, StatementFormatSettings } from '../../shared/types';
 import { ADMIN, startApp, type TestApp } from './helpers';
 import { rbcBankPdf, rbcBusinessPdf, rbcVisaMergedPdf, rbcVisaPdf } from './pdf-fixture';
 
 describe('python compatibility', () => {
-  test('strptime accepts what Python accepts', () => {
-    assert.deepEqual(strptime('20260105', '%Y%m%d'), { year: 2026, month: 1, day: 5 });
-    assert.deepEqual(strptime('2026-2-5', '%Y-%m-%d'), { year: 2026, month: 2, day: 5 });
-    assert.deepEqual(strptime('05-JAN-2026', '%d-%b-%Y'), { year: 2026, month: 1, day: 5 });
-    assert.deepEqual(strptime('Sep-30-2026', '%b-%d-%Y'), { year: 2026, month: 9, day: 30 });
-    assert.deepEqual(strptime('January 31   2026', '%B %d %Y'), { year: 2026, month: 1, day: 31 });
-    assert.deepEqual(strptime('12/31/99', '%m/%d/%y'), { year: 1999, month: 12, day: 31 });
-    assert.deepEqual(strptime('2026-01-05 13:45:00', '%Y-%m-%d %H:%M:%S'), { year: 2026, month: 1, day: 5 });
+  test('dates are read as they were with Python strptime', () => {
+    assert.deepEqual(parseDate('20260105', 'yyyymmdd'), { year: 2026, month: 1, day: 5 });
+    assert.deepEqual(parseDate('2026-2-5', 'yyyy-mm-dd'), { year: 2026, month: 2, day: 5 });
+    assert.deepEqual(parseDate('05-JAN-2026', 'dd-mmm-yyyy'), { year: 2026, month: 1, day: 5 });
+    assert.deepEqual(parseDate('Sep-30-2026', 'mmm-dd-yyyy'), { year: 2026, month: 9, day: 30 });
+    assert.deepEqual(parseDate('January 31   2026', 'mmmm dd yyyy'), { year: 2026, month: 1, day: 31 });
+    assert.deepEqual(parseDate('12/31/99', 'mm/dd/yy'), { year: 1999, month: 12, day: 31 });
+    assert.deepEqual(parseDate('2026-01-05 13:45:00', 'yyyy-mm-dd hh:mm:ss'), { year: 2026, month: 1, day: 5 });
   });
-  test('strptime rejects what Python rejects', () => {
+  test('dates are rejected as they were with Python strptime', () => {
     for (const [v, f] of [
-      ['2026-02-30', '%Y-%m-%d'],
-      ['2026-01-05x', '%Y-%m-%d'],
-      [' 2026-01-05', '%Y-%m-%d'],
-      ['13/01/2026', '%m/%d/%Y'],
-      ['Sept 5 2026', '%b %d %Y'],
-      ['', '%Y'],
+      ['2026-02-30', 'yyyy-mm-dd'],
+      ['2026-01-05x', 'yyyy-mm-dd'],
+      [' 2026-01-05', 'yyyy-mm-dd'],
+      ['13/01/2026', 'mm/dd/yyyy'],
+      ['Sept 5 2026', 'mmm dd yyyy'],
+      ['', 'yyyy'],
     ]) {
-      assert.equal(strptime(v, f), null, `${v} / ${f}`);
+      assert.equal(parseDate(v, f), null, `${v} / ${f}`);
     }
-    assert.throws(() => strptime('2026', '%Q'), /not a supported date directive/);
+    assert.throws(() => parseDate('2026', 'yyyy q'), /isn't a date code/);
   });
   test('float and capwords', () => {
     assert.equal(pyFloat(' 1_000.5 '), 1000.5);
@@ -62,7 +63,7 @@ const card: StatementFormatSettings = {
   columnCount: 4,
   columns: { date: 0, description: 1, debit: 2, credit: 3, account: null, cheque: null },
   headerNames: null,
-  dateFormats: ['%Y-%m-%d'],
+  dateFormats: ['yyyy-mm-dd'],
 };
 const ctx = (extra: Partial<RowParseContext> = {}): RowParseContext => ({
   fileName: 'test.csv',
@@ -100,7 +101,7 @@ describe('row parsers', () => {
     columnCount: 6,
     columns: { account: 0, date: 1, description: 2, cheque: 3, debit: 4, credit: 5 },
     headerNames: null,
-    dateFormats: ['%d-%b-%Y', '%Y-%m-%d'],
+    dateFormats: ['dd-mmm-yyyy', 'yyyy-mm-dd'],
   };
   test('bank: deposits, withdrawals, cheques, income and unknown accounts', () => {
     const rows = readCsv(
@@ -277,7 +278,7 @@ describe('statement formats API', () => {
       columnCount: 5,
       columns: { account: 0, date: 1, description: 2, debit: 3, credit: 4, cheque: null },
       headerNames: { date: 'ignored for fixed columns' },
-      dateFormats: ['%m/%d/%Y'],
+      dateFormats: ['mm/dd/yyyy'],
     },
     pdfLayout: null,
     isActive: true,
@@ -308,7 +309,11 @@ describe('statement formats API', () => {
     const bad = (patch: object) => api('POST', '/api/statement-formats', { ...custom, fileNamePattern: 'other', ...patch });
     assert.equal((await bad({ settings: { ...custom.settings!, columns: { ...custom.settings!.columns, account: null } } })).status, 400);
     assert.equal((await bad({ settings: { ...custom.settings!, columns: { ...custom.settings!.columns, credit: 5 } } })).status, 400);
-    assert.equal((await bad({ settings: { ...custom.settings!, dateFormats: ['%Q'] } })).status, 400);
+    assert.equal((await bad({ settings: { ...custom.settings!, dateFormats: ['yyyy-Q'] } })).status, 400);
+    // An old Python-style format is refused, saying how to write it now.
+    const legacy = await bad({ settings: { ...custom.settings!, dateFormats: ['%d/%m/%Y'] } });
+    assert.equal(legacy.status, 400);
+    assert.match(JSON.stringify(legacy.data), /write \\"%d\/%m\/%Y\\" as \\"dd\/mm\/yyyy\\"/);
     assert.equal((await bad({ fileType: 'pdf', pdfLayout: null })).status, 400);
     assert.equal((await bad({ fileType: 'pdf', pdfLayout: 'no-such-layout' })).status, 400);
     assert.equal((await api('POST', '/api/statement-formats', { ...custom, fileNamePattern: ' EXAMPLE CU ' })).status, 409);

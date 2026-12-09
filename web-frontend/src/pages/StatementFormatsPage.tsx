@@ -24,6 +24,8 @@ import Toggle from '@cloudscape-design/components/toggle';
 import type { PdfLayout, PdfLayoutId, StatementColumns, StatementFormat, StatementFormatInput, StatementParserKind } from '../../../shared/types';
 import { ApiError, api } from '../api/client';
 import { ConfirmModal, EditLink, EmptyState, RouterLink } from '../components/common';
+import { DateFormatHelp } from '../components/DateFormatHelp';
+import { dateFormatError, formatExample } from '../../../shared/date-format';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
@@ -74,8 +76,27 @@ function toDraft(f?: StatementFormat | null): Draft {
     columnCount: s?.columnCount == null ? '' : String(s.columnCount),
     columns: Object.fromEntries(COLUMN_KEYS.map((k) => [k, s?.columns[k] == null ? '' : String(s.columns[k]! + 1)])) as Record<ColumnKey, string>,
     headerNames: Object.fromEntries(COLUMN_KEYS.map((k) => [k, s?.headerNames?.[k] ?? ''])) as Record<ColumnKey, string>,
-    dateFormats: (s?.dateFormats ?? ['%Y-%m-%d']).join('\n'),
+    dateFormats: (s?.dateFormats ?? ['yyyy-mm-dd']).join('\n'),
   };
+}
+
+const dateFormatLines = (text: string) =>
+  text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+/** What the formats read, under the field: "Reads dates like 2026-09-23 or 09/23/2026". */
+function dateFormatsExample(text: string): string | undefined {
+  const examples = dateFormatLines(text).map((f) => formatExample(f));
+  if (!examples.length || examples.some((x) => x === undefined)) return undefined;
+  return `Reads dates like ${[...new Set(examples)].join(' or ')}.`;
+}
+
+/** The server's error on one of the date formats (path "settings.dateFormats.<index>"), with its line. */
+function dateFormatServerError(errors: Record<string, string>): string | undefined {
+  const found = Object.entries(errors).find(([k]) => /^settings\.dateFormats\.\d+$/.test(k));
+  return found && `Line ${Number(found[0].split('.')[2]) + 1}: ${found[1]}`;
 }
 
 const wholeNumber = (v: string, min: number) => (/^\d+$/.test(v.trim()) && Number(v) >= min ? Number(v) : null);
@@ -90,7 +111,13 @@ function validate(d: Draft): Record<string, string> {
     return e;
   }
   if (wholeNumber(d.headerRows, 0) === null) e['settings.headerRows'] = 'Enter 0 or more';
-  if (!d.dateFormats.trim()) e['settings.dateFormats'] = 'Enter at least one date format';
+  const formats = dateFormatLines(d.dateFormats);
+  if (!formats.length) e['settings.dateFormats'] = 'Enter at least one date format';
+  else if (formats.length > 10) e['settings.dateFormats'] = 'At most 10 date formats';
+  for (const [i, f] of formats.entries()) {
+    const message = dateFormatError(f);
+    if (message && !e['settings.dateFormats']) e['settings.dateFormats'] = formats.length > 1 ? `Line ${i + 1}: ${message}` : message;
+  }
   const needed: ColumnKey[] = ['date', 'description', ...(d.parser === 'bank' ? (['account'] as const) : [])];
   if (d.byHeader) {
     for (const k of needed) if (!d.headerNames[k].trim()) e[`settings.headerNames.${k}`] = 'Enter the column title';
@@ -129,10 +156,7 @@ function toInput(d: Draft): StatementFormatInput {
       headerNames: d.byHeader
         ? Object.fromEntries(COLUMN_KEYS.filter((k) => d.headerNames[k].trim() && !(COLUMN_FIELDS[k].bankOnly && d.parser !== 'bank')).map((k) => [k, d.headerNames[k].trim()]))
         : null,
-      dateFormats: d.dateFormats
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean),
+      dateFormats: dateFormatLines(d.dateFormats),
     },
   };
 }
@@ -434,10 +458,12 @@ function FormatModal({
                 </Container>
                 <FormField
                   label="Date formats"
-                  description="One per line, tried in order. %Y year, %m month number, %d day, %b month name (Jan), %B full month name, %y two-digit year."
-                  errorText={err('settings.dateFormats') ?? Object.entries(serverErrors).find(([k]) => k.startsWith('settings.dateFormats.'))?.[1]}
+                  info={<DateFormatHelp use="csv" />}
+                  description="One per line, tried in order, written with Excel's date codes: yyyy year, mm month number, dd day, mmm month name (Jan), mmmm full month name, yy two-digit year."
+                  constraintText={dateFormatsExample(d.dateFormats)}
+                  errorText={err('settings.dateFormats') ?? dateFormatServerError(serverErrors)}
                 >
-                  <Textarea value={d.dateFormats} onChange={(e) => set({ dateFormats: e.detail.value })} rows={3} placeholder={'%Y-%m-%d\n%m/%d/%Y'} />
+                  <Textarea value={d.dateFormats} onChange={(e) => set({ dateFormats: e.detail.value })} rows={3} placeholder={'yyyy-mm-dd\nmm/dd/yyyy'} />
                 </FormField>
                 {/* Mounted only while open, so a previous sample doesn't linger. */}
                 {visible && <SamplePreview draft={d} onColumnCount={(n) => set({ columnCount: String(n) })} />}

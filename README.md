@@ -240,6 +240,8 @@ screen the settings come first and the sample below them. Every part of the layo
 * **Page grid**: column boundaries in points (separately for odd and even pages if the margins
   alternate), the row band height, and characters to strip (such as `,` and `$`).
 * **Statement period**: the text before the dates, the word between them, and their date format.
+  Date formats use Microsoft Excel's date codes (`yyyy-mm-dd`, `mmm d, yyyy`, `dd/mm/yy`); the ⓘ button
+  next to every date format field explains them, and the field shows the dates a format reads as you type.
   This is needed when transaction dates have no year.
 * **Transactions**: the date column and format, the description column, the amount columns, and the
   row style: either *every transaction has its own date*, or *a date starts a day's transactions*.

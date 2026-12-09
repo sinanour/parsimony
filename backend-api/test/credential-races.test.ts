@@ -264,7 +264,7 @@ describe('user ids are never reused', () => {
       // A database as it was before migration 004.
       db.raw.exec(`CREATE TABLE schema_migrations (id TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))`);
       for (const m of listMigrations().filter((m) => m.id < '004')) {
-        db.raw.exec(fs.readFileSync(m.file, 'utf8'));
+        db.raw.exec(fs.readFileSync(m.file!, 'utf8'));
         db.run('INSERT INTO schema_migrations (id) VALUES (?)', [m.id]);
       }
       for (const [id, email, role] of [

@@ -5,13 +5,17 @@ import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ADMIN, startApp, type TestApp } from './helpers';
 import { loadConfig } from '../src/config';
-import { compileDateFormat, MAX_DATE_LENGTH, strptime } from '../src/services/statements/python-compat';
+import { compileDateFormat, MAX_DATE_LENGTH, parseDate } from '../../shared/date-format';
 import { PDF_ROW_SETTINGS } from '../src/services/statements/pdf-engine';
 import { flagDuplicates } from '../src/services/importer';
 import type { ImportRecord, StatementFormatInput } from '../../shared/types';
 
-/** The pentest's pattern: %Y, then 29 × %H, then a literal Z (61 characters). */
-const REDOS_FORMAT = '%Y' + '%H'.repeat(29) + 'Z';
+/**
+ * The pentest's pattern (then "%Y", 29 × "%H", a literal Z) as an Excel format: a year, then 29 hours kept
+ * apart by empty quotes (so they aren't read as one "hhhh…" code), then a quoted Z. It compiles to the same
+ * pattern the Python format did.
+ */
+const REDOS_FORMAT = 'yyyy' + 'h""'.repeat(29) + '"Z"';
 /** 62 digits: matches the prefix greedily, then fails on the missing Z. */
 const REDOS_CELL = '2026' + '1'.repeat(58);
 
@@ -32,39 +36,38 @@ const upload = (t: TestApp, token: string, body: string | Buffer, name: string) 
 
 describe('date-format compiler', () => {
   test('rejects any directive used twice, including the pentest ReDoS pattern', () => {
-    assert.equal(REDOS_FORMAT.length, 61);
-    assert.throws(() => compileDateFormat(REDOS_FORMAT), /"%H" appears twice/);
-    for (const f of ['%d%d', '%H:%M:%H', '%Y %I%I', '%S%S%m', '%M %M', '%a %a', '%p%p']) {
+    assert.throws(() => compileDateFormat(REDOS_FORMAT), /The hour \(h\) appears twice/);
+    for (const f of ['d""d', 'd-dd', 'hh:mm:hh', 'yyyy h""h', 'ss""ss mm', 'h:mm:ss mm:ss', 'ddd ddd', 'AM/PM A/P', 'mmm mmm', 'yy yy']) {
       assert.throws(() => compileDateFormat(f), /appears twice/, f);
     }
-    assert.ok(compileDateFormat('%Y%%%m%%%d'), '%% is a literal and may repeat');
+    assert.ok(compileDateFormat('yyyy"%"mm"%"dd'), 'literal text may repeat');
   });
 
   test('every built-in format still compiles and parses', () => {
     for (const settings of Object.values(PDF_ROW_SETTINGS)) for (const f of settings.dateFormats) assert.ok(compileDateFormat(f));
-    assert.deepEqual(strptime('20260105', '%Y%m%d'), { year: 2026, month: 1, day: 5 });
-    assert.deepEqual(strptime('05-JAN-2026', '%d-%b-%Y'), { year: 2026, month: 1, day: 5 });
-    assert.deepEqual(strptime('Wednesday, September 30, 2026 11:59:59 PM', '%A, %B %d, %Y %I:%M:%S %p'), null, '41 chars');
-    assert.deepEqual(strptime('Wed, September 30, 2026 11:59:59 PM', '%a, %B %d, %Y %I:%M:%S %p'), { year: 2026, month: 9, day: 30 });
+    assert.deepEqual(parseDate('20260105', 'yyyymmdd'), { year: 2026, month: 1, day: 5 });
+    assert.deepEqual(parseDate('05-JAN-2026', 'dd-mmm-yyyy'), { year: 2026, month: 1, day: 5 });
+    assert.deepEqual(parseDate('Wednesday, September 30, 2026 11:59:59 PM', 'dddd, mmmm dd, yyyy hh:mm:ss AM/PM'), null, '41 chars');
+    assert.deepEqual(parseDate('Wed, September 30, 2026 11:59:59 PM', 'ddd, mmmm dd, yyyy hh:mm:ss AM/PM'), { year: 2026, month: 9, day: 30 });
   });
 
   test('date cells longer than 40 characters are rejected before matching', () => {
-    const f = '%d%m%H%I%M%S%y%Y';
+    const f = 'dmh:mm:ssyy""yyyy';
     const long = '1'.repeat(MAX_DATE_LENGTH + 1);
     const t0 = performance.now();
-    for (let i = 0; i < 1000; i++) assert.equal(strptime(long, f), null);
+    for (let i = 0; i < 1000; i++) assert.equal(parseDate(long, f), null);
     assert.ok(performance.now() - t0 < 100, 'a thousand oversized cells take well under 100 ms');
-    assert.equal(strptime(`2026-01-05${' '.repeat(31)}`, '%Y-%m-%d'), null);
+    assert.equal(parseDate(`2026-01-05${' '.repeat(31)}`, 'yyyy-mm-dd'), null);
   });
 
   test('the worst legal format on a hostile 40-character cell stays fast', () => {
-    const formats = ['%d%m%H%I%M%S%y%Y', '%Y%d%m%H%I%M%S%y%p', '%d %m %H %I %M %S %y %Y', '%a%A%b%B%d%m%H%M%S%Y'];
+    const formats = ['dmh:mm:ssyy""yyyy', 'yyyyd""mh""mm""ssyyAM/PM', 'd m h mm ss yy yyyy', 'ddd""dddd""mmm""mmmm""d""mhmmssyyyy'];
     const cells = ['1'.repeat(39) + 'Z', '1 '.repeat(19) + '1Z', ' 1'.repeat(19) + 'Z', 'mon'.repeat(13) + 'Z'];
     let worst = 0;
     for (const f of formats) {
       for (const c of cells) {
         const t0 = performance.now();
-        strptime(c, f);
+        parseDate(c, f);
         worst = Math.max(worst, performance.now() - t0);
       }
     }
@@ -106,11 +109,11 @@ describe('statement formats and imports', () => {
   test('the pentest date format is rejected when saved', async () => {
     const res = await t.api('POST', '/api/statement-formats', format, { token: admin });
     assert.equal(res.status, 400);
-    assert.match(res.data.error, /appears twice/);
+    assert.match(JSON.stringify(res.data), /appears twice/);
   });
 
   test('a dangerous format stored directly in the database is skipped, quickly, with a warning', async () => {
-    const settings = { ...format.settings!, dateFormats: [REDOS_FORMAT, '%Y-%m-%d'] };
+    const settings = { ...format.settings!, dateFormats: [REDOS_FORMAT, 'yyyy-mm-dd'] };
     t.app.db.run(
       `INSERT INTO statement_format (name, file_name_pattern, file_type, parser, settings) VALUES ('ReDoS Bank', 'redos bank', 'csv', 'card', ?)`,
       [JSON.stringify(settings)],
@@ -130,7 +133,7 @@ describe('statement formats and imports', () => {
       headers: { 'X-File-Name': 'redos bank.csv', 'Content-Type': 'application/octet-stream' },
     });
     assert.equal(chosen.status, 200);
-    assert.ok(chosen.data.warnings.some((w: string) => /date format .* is ignored: "%H" appears twice/.test(w)), JSON.stringify(chosen.data.warnings));
+    assert.ok(chosen.data.warnings.some((w: string) => /date format .* is ignored: The hour \(h\) appears twice/.test(w)), JSON.stringify(chosen.data.warnings));
     assert.deepEqual(
       chosen.data.records.map((r: any) => r.transactionDate),
       ['2026-01-05'],
@@ -138,7 +141,7 @@ describe('statement formats and imports', () => {
 
     // The 62-character cell is also over the date-length cap, so no format is even tried on it.
     const t1 = performance.now();
-    assert.equal(strptime(REDOS_CELL, '%Y%H%M%S%d%m'), null);
+    assert.equal(parseDate(REDOS_CELL, 'yyyyhmmssdm'), null);
     assert.ok(performance.now() - t1 < 100);
   });
 

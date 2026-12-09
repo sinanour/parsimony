@@ -329,7 +329,7 @@ describe('PDF layout analysis', () => {
     assert.equal(a.suggestedName, 'Example CU');
     assert.equal(s.kind, 'bank');
     assert.equal(s.period, null);
-    assert.equal(s.transactions.dateFormat, '%Y-%m-%d');
+    assert.equal(s.transactions.dateFormat, 'yyyy-mm-dd');
     assert.deepEqual(s.transactions.amounts, { style: 'split', debitColumn: 2, creditColumn: 3 });
     assert.notDeepEqual(s.grid.oddPages, s.grid.evenPages, 'even pages have their own (shifted) columns');
     assert.deepEqual(
@@ -421,7 +421,7 @@ describe('PDF layout analysis', () => {
     const a = analyzePdfSamples([await load('Example Card March.pdf', cardPdf())]);
     const s = pdfLayoutSpec.parse(a.spec);
     assert.equal(s.kind, 'card');
-    assert.deepEqual(s.period, { prefix: '', separator: '-', dateFormat: '%b %d %Y' });
+    assert.deepEqual(s.period, { prefix: '', separator: '-', dateFormat: 'mmm dd yyyy' });
     assert.equal(s.transactions.rowStyle, 'everyRow');
     assert.deepEqual(s.transactions.amounts, { style: 'signed', column: 2, positive: 'debit' });
     const [sample] = a.samples;
@@ -474,7 +474,7 @@ describe('PDF layout analysis', () => {
   test('infers descriptions that continue below the amount (two-digit years, page breaks, totals)', async () => {
     const a = analyzePdfSamples([await load('Monthly eStatement - Example.pdf', trailingDetailsPdf())]);
     const s = pdfLayoutSpec.parse(a.spec);
-    assert.equal(s.transactions.dateFormat, '%d %b %y');
+    assert.equal(s.transactions.dateFormat, 'dd mmm yy');
     assert.equal(s.transactions.rowStyle, 'everyRow');
     assert.equal(s.transactions.descriptionAfterAmount, true, a.notes.join('\n'));
     assert.equal(s.transactions.splitMergedDates, true);
@@ -537,13 +537,14 @@ describe('PDF layout account sections and checks', () => {
 
   test('text containing a character the layout removes is reported: it can never match', () => {
     const issues = (patch: Partial<PdfLayoutSpec>) => strippedCharacterIssues({ ...spec, ...patch }).map((i) => [i.path, i.characters.join('')]);
-    const period = { prefix: 'Statement:', separator: 'to', dateFormat: '%b %d, %Y' };
+    const period = { prefix: 'Statement:', separator: 'to', dateFormat: 'mmm d, yyyy' };
     assert.deepEqual(issues({ stripCharacters: ',$:', period }), [
       ['spec.period.prefix', ':'],
       ['spec.period.dateFormat', ','],
     ]);
-    // Format directives aren't text: removing "Y" doesn't touch "%Y".
-    assert.deepEqual(issues({ stripCharacters: 'Y', period }), []);
+    // Format codes aren't text: removing "y" or "d" doesn't touch "yyyy" or "d"; quoted text is.
+    assert.deepEqual(issues({ stripCharacters: 'yd', period }).filter(([p]) => p.startsWith('spec.period')), []);
+    assert.deepEqual(issues({ stripCharacters: 'T', period: { ...period, dateFormat: 'yyyy-mm-dd"T"' } }), [['spec.period.dateFormat', 'T']]);
     assert.deepEqual(issues({ stripCharacters: '()', accountSections: { numberFormat: '######## (###)' } }), [['spec.accountSections.numberFormat', '()']]);
     assert.deepEqual(issues({ stripCharacters: '' , period }), []);
     // Reading a statement with such a layout says so.
@@ -557,7 +558,7 @@ describe('PDF layout account sections and checks', () => {
 
 describe('PDF layout engine bounds', () => {
   test('period patterns stay fast on hostile row text', () => {
-    const re = periodPattern({ prefix: 'STATEMENT FROM', separator: 'to', dateFormat: '%B %d %Y' });
+    const re = periodPattern({ prefix: 'STATEMENT FROM', separator: 'to', dateFormat: 'mmmm d yyyy' });
     const hostile = ['S T A T E M E N T '.repeat(110), 'January 1 '.repeat(200), 'to '.repeat(660), '1 '.repeat(1000)].map((s) => s.slice(0, 2000));
     const t0 = performance.now();
     for (const s of hostile) re.exec(s);
@@ -668,9 +669,10 @@ describe('PDF layouts API', () => {
     await bad((s) => ({ ...s, transactions: { ...s.transactions, dateColumn: 40 } }), 'spec.transactions.dateColumn');
     await bad((s) => ({ ...s, transactions: { ...s.transactions, descriptionColumn: s.transactions.dateColumn } }), 'spec.transactions.descriptionColumn');
     await bad((s) => ({ ...s, grid: { ...s.grid, oddPages: [300, 200] } }), 'spec.grid.oddPages');
-    await bad((s) => ({ ...s, period: null, transactions: { ...s.transactions, dateFormat: '%b %d' } }), 'spec.period');
-    await bad((s) => ({ ...s, period: { prefix: '', separator: 'to', dateFormat: '%b %d' } }), 'spec.period.dateFormat');
-    await bad((s) => ({ ...s, transactions: { ...s.transactions, dateFormat: '%Q' } }), 'spec.transactions.dateFormat');
+    await bad((s) => ({ ...s, period: null, transactions: { ...s.transactions, dateFormat: 'mmm d' } }), 'spec.period');
+    await bad((s) => ({ ...s, period: { prefix: '', separator: 'to', dateFormat: 'mmm d' } }), 'spec.period.dateFormat');
+    await bad((s) => ({ ...s, transactions: { ...s.transactions, dateFormat: 'mmm q' } }), 'spec.transactions.dateFormat');
+    await bad((s) => ({ ...s, transactions: { ...s.transactions, dateFormat: '%b %d' } }), 'spec.transactions.dateFormat');
     await bad((s) => ({ ...s, fields: [{ ...s.fields[0], labels: [] }] }), 'spec.fields.0.labels');
     await bad((s) => ({ ...s, stripCharacters: '1' }), 'spec.stripCharacters');
     await bad((s) => ({ ...s, transactions: { ...s.transactions, rowStyle: 'dayGroups', descriptionAfterAmount: true } }), 'spec.transactions.descriptionAfterAmount');

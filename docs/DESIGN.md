@@ -39,7 +39,7 @@ Why these choices:
 |---|---|
 | `config.ts` | All settings from the environment, with defaults. Relative paths resolve against the repository root. |
 | `db.ts` | `Db` wrapper: `all/get/run/scalar`, boolean→0/1 binding, `tx()` with nested savepoints. FK enforcement off (see SPEC N5). |
-| `migrations/NNN_*.sql`, `migrations/index.ts` | Ordered SQL migrations recorded in `schema_migrations`. Each runs in a transaction. |
+| `migrations/NNN_*.sql`, `migrations/NNN_*.ts`, `migrations/index.ts` | Ordered migrations recorded in `schema_migrations`: SQL files, and code migrations (registered in `index.ts`, so the standalone binary bundles them) for data changes SQL can't express. Each runs in a transaction. |
 | `http.ts` | Router, `Ctx` (params, query, body, user, client IP, `secure`), error mapping, security headers, static files. |
 | `app.ts` | Startup sequence and wiring (below). |
 | `auth/passwords.ts` | scrypt hashing (N=2¹⁷, r=8, p=1), timing-safe verification, dummy hash for unknown emails. |
@@ -53,7 +53,7 @@ Why these choices:
 | `services/backup.ts` | `VACUUM INTO` snapshots with pruning. |
 | `services/demo-data.ts` | The fictional dataset used by tests and `npm run demo-data`. |
 | `cli/users.ts` | `list`, `create`, `reset-password` and `set-role` from a shell. |
-| `services/statements/` | Statement parsing (§2.6): `formats.ts` (the `statement_format` table, validation, matching), `parsers.ts` (card and bank row parsers), `csv.ts`, `pdf-text.ts` (positioned text lines and the cell grid), `pdf-engine.ts` (the generic PDF engine), `pdf-layouts.ts` (the `pdf_layout` table and its validation), `pdf-analyzer.ts` (infers a layout from sample PDFs), `python-compat.ts`. |
+| `services/statements/` | Statement parsing (§2.6): `formats.ts` (the `statement_format` table, validation, matching), `parsers.ts` (card and bank row parsers), `csv.ts`, `pdf-text.ts` (positioned text lines and the cell grid), `pdf-engine.ts` (the generic PDF engine), `pdf-layouts.ts` (the `pdf_layout` table and its validation), `pdf-analyzer.ts` (infers a layout from sample PDFs), `python-compat.ts`, `legacy-date-format.ts` (the former Python-style date formats, for migration 010 and API hints). Date formats themselves are in `shared/date-format.ts`, shared with the web app. |
 
 ### 2.2 Startup
 
@@ -262,8 +262,17 @@ format whose pattern occurs in the file name (case-insensitive) is used; the lon
 user pick a format and parses the file again with `formatIdx`, which bypasses the name match. Formats are data:
 
 * **CSV** formats name a row parser and its settings (JSON): rows to skip, the column count (or `null`
-  to read a header row and find columns by `headerNames`), zero-based column positions, and strptime
-  date formats tried in order.
+  to read a header row and find columns by `headerNames`), zero-based column positions, and date formats
+  tried in order.
+* **Date formats** (CSV formats, and a PDF layout's period and transaction dates) use Microsoft Excel's
+  custom date codes, parsed and compiled by `shared/date-format.ts`: `d`/`dd` day, `m`/`mm` month number,
+  `mmm`/`mmmm` month name, `yy`/`yyyy` year, `ddd`/`dddd` weekday, `h`, `mm` (after an hour or before
+  seconds, as in Excel), `ss`, `AM/PM` and `A/P` (time and weekday fields are matched and ignored). Codes
+  ignore case; text is quoted (`"Date:"`) or escaped (`\T`); other letters, digits and Excel's reserved
+  characters (`# ? % @ * _ ; [ ]`) must be quoted. Reading is as lenient as the former strptime: `d` and `dd`
+  (`m` and `mm`) both read one or two digits, a space matches any run of whitespace, and two-digit years
+  69–99 are 19xx, 00–68 20xx. Each field's pattern is exactly the one strptime used, which is what lets
+  migration 010 prove its conversions.
   * `card`: every row is an expense on one account. A separate credit column becomes negative
     expenses, and negative rows mentioning "payment" (card payments) are skipped.
   * `bank`: each row's account number is looked up in `account_num` (spaces removed). Positive amounts
@@ -326,7 +335,7 @@ account whose `statement_file_pattern` occurs in the file name (longest wins), a
 each row by its account number.
 
 The parsers are a port of the original `statement_parser.py`. `python-compat.ts` and `csv.ts`
-reproduce the Python behaviour they relied on (`strptime`, `float()`, `string.capwords`, the `csv`
+reproduce the Python behaviour they relied on (`float()`, `string.capwords`, the `csv`
 module's quoting), and an optional test compares both parsers on real statements
 (`LEGACY_STATEMENT_PARSER` + `STATEMENT_SAMPLES` + `PARITY_DB`). Deliberate differences: dates may have
 surrounding spaces; a UTF-8 BOM is ignored; PDF pages are separated by a line break (the original joined
@@ -343,10 +352,10 @@ per record type for the whole statement (the distinct keys are passed as a JSON 
 * A parse producing more than `IMPORT_MAX_RECORDS` records (default 10,000; years of one account) is
   refused with 413 `TOO_MANY_RECORDS`, and parsing stops as soon as the cap is passed. A commit with more
   records than that is refused the same way before any record is validated.
-* Date formats: every directive (except `%%`) may appear once, as in Python. Together with the anchored
-  pattern and bounded-width fields, this keeps the number of ways a cell can be split small and constant,
-  so no format can backtrack exponentially (the pentest's `%Y` + 29 × `%H` + `Z` took 15 s on a 62-character
-  cell). Date cells longer than 40 characters are rejected before any matching. A stored format that no
+* Date formats: every field (day, month number, hour…) may appear once, as directives could in Python.
+  Together with the anchored pattern and bounded-width fields, this keeps the number of ways a cell can be
+  split small and constant, so no format can backtrack exponentially (the pentest's `%Y` + 29 × `%H` + `Z`,
+  in Excel terms `yyyy` + 29 × `h""` + `"Z"`, took 15 s on a 62-character cell). Date cells longer than 40 characters are rejected before any matching. A stored format that no
   longer compiles (saved before this rule) is skipped with a warning, never run.
 * Parsed descriptions longer than `TEXT_LIMITS.description` (500) are cut to it, with one warning per
   file, so a commit of the parse result always validates; a commit carrying a longer description or
@@ -371,9 +380,21 @@ per record type for the whole statement (the distinct keys are passed as a JSON 
 * `007_session_access_key.sql` — `user_session.access_key` (unique; what access tokens carry instead of the
   session id; null for existing sessions until their next refresh) and `user_session_superseded` (hashes of
   rotated-away refresh secrets, backfilled from `prev_token_hash`, deleted with their session by a trigger).
+* `008_pdf_layouts.sql` — `pdf_layout`, seeded with the two RBC layouts.
+* `009_optional_file_name_pattern.sql` — the file-name pattern uniqueness skips formats without one.
+* `010_excel_date_formats.ts` (code) — rewrites every stored date format (`statement_format.settings.dateFormats`,
+  `pdf_layout.spec.period.dateFormat` and `.transactions.dateFormat`) from Python strptime codes to Excel's.
+  A format is converted only when the Excel form compiles to exactly the same pattern (so every statement
+  reads the same dates); any other (never valid, or not expressible in Excel, such as minutes with no hour)
+  is left as it was, so the editors show it as invalid and imports skip it with a warning. Other JSON keys
+  and `pdf_layout.updated_at` are kept, unreadable JSON is skipped, and formats without `%` count as converted,
+  so a re-run changes nothing. Each conversion, and each format left alone, is written to the audit log
+  (`migration.date_formats`), and formats left alone are also printed as a warning at start-up.
 
 New migrations are new files; applied files are never edited. Rolling back a deployment doesn't undo
-migrations, so migrations must stay additive: older code must keep working on the newer schema.
+migrations, so migrations must stay additive: older code must keep working on the newer schema. The one
+exception is 010: code from before it would read the converted formats as literal text and find no dates.
+To roll back past it, restore the backup the server takes before applying migrations (`BACKUP_DIR`).
 
 ## 3. Web frontend
 

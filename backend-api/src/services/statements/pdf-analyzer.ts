@@ -1,7 +1,8 @@
 import type { PdfAccountSections, PdfFieldRule, PdfLayoutAnalysis, PdfLayoutSpec, PdfPeriodSpec, PdfSampleResult, StatementParserKind } from '../../../../shared/types';
-import { applyLayout, hasYear, layoutRows, periodPattern, readPeriod } from './pdf-engine';
+import { compileDateFormat, hasYear } from '../../../../shared/date-format';
+import { applyLayout, layoutRows, periodPattern, readPeriod } from './pdf-engine';
 import type { PdfLine, PdfPage } from './pdf-text';
-import { compileDateFormat, isoDate, pyFloat } from './python-compat';
+import { isoDate, pyFloat } from './python-compat';
 
 /**
  * Infers a PDF layout (PdfLayoutSpec) from sample statements.
@@ -31,30 +32,30 @@ const strip = (s: string) => [...STRIP].reduce((t, c) => t.replaceAll(c, ''), s)
 
 /** Transaction date formats, most specific first (a line matching a longer format prefers it). */
 const DATE_FORMATS = [
-  '%Y-%m-%d',
-  '%Y/%m/%d',
-  '%m/%d/%Y',
-  '%d/%m/%Y',
-  '%m/%d/%y',
-  '%d/%m/%y',
-  '%d.%m.%Y',
-  '%m-%d-%Y',
-  '%d-%b-%Y',
-  '%b %d %Y',
-  '%d %b %Y',
-  '%B %d %Y',
-  '%d %B %Y',
-  '%d %b %y',
-  '%b %d %y',
-  '%d-%b-%y',
-  '%d %B %y',
-  '%B %d %y',
-  '%b %d',
-  '%d %b',
-  '%B %d',
-  '%d %B',
-  '%m/%d',
-  '%d/%m',
+  'yyyy-mm-dd',
+  'yyyy/mm/dd',
+  'mm/dd/yyyy',
+  'dd/mm/yyyy',
+  'mm/dd/yy',
+  'dd/mm/yy',
+  'dd.mm.yyyy',
+  'mm-dd-yyyy',
+  'dd-mmm-yyyy',
+  'mmm dd yyyy',
+  'dd mmm yyyy',
+  'mmmm dd yyyy',
+  'dd mmmm yyyy',
+  'dd mmm yy',
+  'mmm dd yy',
+  'dd-mmm-yy',
+  'dd mmmm yy',
+  'mmmm dd yy',
+  'mmm dd',
+  'dd mmm',
+  'mmmm dd',
+  'dd mmmm',
+  'mm/dd',
+  'dd/mm',
 ];
 /** Period dates always carry a year (on the end date at least). */
 const PERIOD_FORMATS = DATE_FORMATS.filter(hasYear);
@@ -457,17 +458,17 @@ export function analyzePdfSamples(samples: AnalysisSample[], kindHint?: Statemen
   const ranked = DATE_FORMATS.filter((f) => counts.has(f)).sort((a, b) => counts.get(b)! - counts.get(a)!);
   let dateFormat = ranked[0];
   // Day-first and month-first numeric dates look alike; prefer day-first only when some day is over 12.
-  if (dateFormat === '%m/%d' || dateFormat === '%m/%d/%Y' || dateFormat === '%m/%d/%y') {
-    const dayFirst = dateFormat.replace('%m/%d', '%d/%m');
+  if (dateFormat === 'mm/dd' || dateFormat === 'mm/dd/yyyy' || dateFormat === 'mm/dd/yy') {
+    const dayFirst = dateFormat.replace('mm/dd', 'dd/mm');
     if ((counts.get(dayFirst) ?? 0) > counts.get(dateFormat)!) dateFormat = dayFirst;
   }
   const fallback: PdfLayoutSpec = {
     kind: kindHint ?? 'bank',
     grid: { oddPages: [80, 300, 400, 500], evenPages: [80, 300, 400, 500], rowSnap: 4 },
     stripCharacters: STRIP,
-    period: { prefix: '', separator: 'to', dateFormat: '%b %d %Y' },
+    period: { prefix: '', separator: 'to', dateFormat: 'mmm dd yyyy' },
     fields: [],
-    transactions: { dateColumn: 0, dateFormat: '%b %d', descriptionColumn: 1, amounts: { style: 'split', debitColumn: 2, creditColumn: 3 }, rowStyle: 'dayGroups', splitMergedDates: false },
+    transactions: { dateColumn: 0, dateFormat: 'mmm dd', descriptionColumn: 1, amounts: { style: 'split', debitColumn: 2, creditColumn: 3 }, rowStyle: 'dayGroups', splitMergedDates: false },
   };
   if (!dateFormat) {
     notes.push('No transaction dates were recognised in the samples, so this is a starting point to edit by hand. The page preview shows how the columns cut the pages.');

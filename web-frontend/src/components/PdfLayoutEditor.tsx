@@ -38,11 +38,13 @@ import {
   strippedCharacterHint,
   strippedCharacterIssues,
 } from "../../../shared/pdf-layout-checks";
+import { dateFormatError, hasYear } from "../../../shared/date-format";
 import { ApiError, api, toSampleFiles } from "../api/client";
 import { useApp } from "../context/AppContext";
 import { BREAKPOINTS, useMediaQuery } from "../hooks/useMediaQuery";
 import { errorMessage, formatMoney, pluralize } from "../utils/format";
 import { EmptyState } from "./common";
+import { DateFormatHelp, dateFormatExampleText } from "./DateFormatHelp";
 import type { Parity } from "./PdfPreview";
 
 /** The page preview, with pdf.js: loaded only once the editor has a sample to show. */
@@ -102,11 +104,11 @@ export const DEFAULT_PDF_LAYOUT_SPEC: PdfLayoutSpec = {
     rowSnap: 4,
   },
   stripCharacters: ",$",
-  period: { prefix: "", separator: "to", dateFormat: "%b %d %Y" },
+  period: { prefix: "", separator: "to", dateFormat: "mmm d yyyy" },
   fields: [],
   transactions: {
     dateColumn: 0,
-    dateFormat: "%b %d",
+    dateFormat: "mmm d",
     descriptionColumn: 1,
     amounts: { style: "split", debitColumn: 2, creditColumn: 3 },
     rowStyle: "dayGroups",
@@ -197,7 +199,7 @@ function toDraft(l: PdfLayoutInput): Draft {
     hasPeriod: s.period !== null,
     periodPrefix: s.period?.prefix ?? "",
     periodSeparator: s.period?.separator ?? "to",
-    periodDateFormat: s.period?.dateFormat ?? "%b %d %Y",
+    periodDateFormat: s.period?.dateFormat ?? "mmm d yyyy",
     dateColumn: oneBased(t.dateColumn),
     dateFormat: t.dateFormat,
     descriptionColumn: oneBased(t.descriptionColumn),
@@ -274,15 +276,6 @@ function toSpec(d: Draft): PdfLayoutSpec {
   };
 }
 
-const hasYear = (f: string) => /%[Yy]/.test(f);
-
-function dateFormatError(f: string): string | undefined {
-  if (!f.trim()) return "Enter a date format";
-  if (!/%d/.test(f) || !/%[bBm]/.test(f))
-    return "Needs a day (%d) and a month (%b, %B or %m)";
-  return undefined;
-}
-
 function stopsError(s: string): string | undefined {
   const stops = parseStops(s);
   if (stops === null) return "Enter numbers separated by commas";
@@ -318,16 +311,14 @@ function validate(d: Draft): Record<string, string> {
   if (d.hasPeriod) {
     if (!d.periodSeparator.trim())
       e["spec.period.separator"] = "Enter the word between the dates";
-    const f =
-      dateFormatError(d.periodDateFormat) ??
-      (hasYear(d.periodDateFormat) ? undefined : "Needs a year (%Y or %y)");
+    const f = dateFormatError(d.periodDateFormat, "dayMonthAndYear");
     if (f) e["spec.period.dateFormat"] = f;
   } else if (!hasYear(d.dateFormat)) {
     e["spec.period"] =
       "Transaction dates have no year, so the layout needs the statement period to date them";
   }
 
-  const tf = dateFormatError(d.dateFormat);
+  const tf = dateFormatError(d.dateFormat, "dayAndMonth");
   if (tf) e["spec.transactions.dateFormat"] = tf;
   const cells = cellCount(d);
   const columns: [string, string][] = [
@@ -1344,14 +1335,18 @@ export function PdfLayoutEditor({
               </FormField>
               <FormField
                 label="Date format"
-                constraintText="With the year. The start date may leave it out."
+                info={<DateFormatHelp use="period" />}
+                constraintText={
+                  dateFormatExampleText(d.periodDateFormat, "period") ??
+                  "With the year. The start date may leave it out."
+                }
                 errorText={err("spec.period.dateFormat")}
                 warningText={warn("spec.period.dateFormat")}
               >
                 <Input
                   value={d.periodDateFormat}
                   onChange={(e) => set({ periodDateFormat: e.detail.value })}
-                  placeholder="e.g. %B %d %Y"
+                  placeholder="e.g. mmmm d yyyy"
                   nativeInputAttributes={{ maxLength: 100 }}
                 />
               </FormField>
@@ -1429,14 +1424,18 @@ export function PdfLayoutEditor({
             )}
             <FormField
               label="Date format"
-              constraintText="%d day, %b month name (Jan), %B full month name, %m month number, %Y year. Without a year, dates take the statement period's year."
+              info={<DateFormatHelp use="transaction" />}
+              constraintText={
+                dateFormatExampleText(d.dateFormat, "transaction") ??
+                "Excel date codes, e.g. mmm d. Without a year, dates take the statement period's year."
+              }
               errorText={err("spec.transactions.dateFormat")}
               warningText={warn("spec.transactions.dateFormat")}
             >
               <Input
                 value={d.dateFormat}
                 onChange={(e) => set({ dateFormat: e.detail.value })}
-                placeholder="e.g. %b %d"
+                placeholder="e.g. mmm d"
                 nativeInputAttributes={{ maxLength: 100 }}
               />
             </FormField>

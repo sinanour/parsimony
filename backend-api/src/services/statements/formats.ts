@@ -3,7 +3,8 @@ import { bool, type Db } from '../../db';
 import { conflict, notFound } from '../../http';
 import type { StatementColumns, StatementFormat, StatementFormatInput } from '../../../../shared/types';
 import { assertLayoutExists } from './pdf-layouts';
-import { compileDateFormat } from './python-compat';
+import { MAX_DATE_FORMAT_LENGTH } from '../../../../shared/date-format';
+import { dateFormatIssue } from './legacy-date-format';
 
 const column = z.number().int().min(0).max(199).nullable();
 const COLUMN_KEYS = ['date', 'description', 'debit', 'credit', 'account', 'cheque'] as const satisfies readonly (keyof StatementColumns)[];
@@ -21,14 +22,10 @@ const settingsSchema = z.object({
         .string()
         .trim()
         .min(1)
-        .max(100)
+        .max(MAX_DATE_FORMAT_LENGTH)
         .superRefine((f, ctx) => {
-          try {
-            compileDateFormat(f);
-          } catch (e) {
-            ctx.addIssue({ code: 'custom', message: (e as Error).message });
-          }
-          if (!/%[dbBmYy]/.test(f)) ctx.addIssue({ code: 'custom', message: 'needs at least a day, month or year directive' });
+          const message = dateFormatIssue(f);
+          if (message) ctx.addIssue({ code: 'custom', message });
         }),
     )
     .min(1, 'Add at least one date format')

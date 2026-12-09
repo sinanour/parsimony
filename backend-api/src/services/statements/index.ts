@@ -1,5 +1,6 @@
 import type { Db } from '../../db';
 import { badRequest } from '../../http';
+import { dateFormatError } from '../../../../shared/date-format';
 import type { StatementFormat } from '../../../../shared/types';
 import { readCsv } from './csv';
 import { formatForFile, getFormat } from './formats';
@@ -57,6 +58,13 @@ export async function parseStatementFile(db: Db, fileName: string, content: Buff
   if (format.fileType === 'pdf') {
     const layout = findLayout(db, format.pdfLayout!);
     if (!layout) return { formatName: format.name, records: [], unknownAccountNumbers: [], warnings: [`${format.name}: unknown PDF layout "${format.pdfLayout}".`] };
+    // A layout can hold a date format that no longer validates (an old Python-style one the Excel migration
+    // couldn't convert exactly): say so, rather than fail reading the PDF.
+    const badDates = [layout.spec.period?.dateFormat, layout.spec.transactions.dateFormat].filter((f): f is string => f !== undefined && dateFormatError(f) !== undefined);
+    if (badDates.length) {
+      const list = badDates.map((f) => `"${f}" (${dateFormatError(f)})`).join(', ');
+      return { formatName: format.name, records: [], unknownAccountNumbers: [], warnings: [`The PDF layout "${layout.name}" has a date format that can't be used: ${list}. Edit the layout under PDF layouts.`] };
+    }
     let extracted;
     try {
       extracted = await runPdfLayout(layout.spec, new Uint8Array(content), fileName);

@@ -35,6 +35,7 @@ const ACTION_LABELS: Record<string, string> = {
   'user.delete': 'Deleted user',
   'user.revoke_sessions': 'Signed a user out',
   'api.write': 'Changed data',
+  'migration.date_formats': 'Date formats converted to Excel style',
 };
 
 export default function AuditLogPage() {
@@ -46,6 +47,7 @@ export default function AuditLogPage() {
   return (
     <Table
       variant="full-page"
+      wrapLines
       loading={log.loading}
       items={log.data?.items ?? []}
       trackBy="auditIdx"
@@ -85,7 +87,7 @@ export default function AuditLogPage() {
               <StatusIndicator type={e.status < 400 ? 'success' : e.status < 500 ? 'warning' : 'error'}>{e.status}</StatusIndicator>
             ),
         },
-        { id: 'details', header: 'Details', cell: (e) => e.details ?? '' },
+        { id: 'details', header: 'Details', cell: (e) => <span style={{ whiteSpace: 'pre-line' }}>{e.details ?? ''}</span> },
         { id: 'ip', header: 'IP address', cell: (e) => e.ip ?? '' },
       ]}
     />

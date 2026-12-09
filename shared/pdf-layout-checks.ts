@@ -1,3 +1,4 @@
+import { dateFormatLiterals } from './date-format';
 import type { PdfLayoutSpec } from './types';
 
 /*
@@ -62,7 +63,7 @@ export interface StrippedCharacterIssue {
   characters: string[];
 }
 
-/** Characters of `stripCharacters` in `value`, ignoring the parts `placeholders` matches (format directives). */
+/** Characters of `stripCharacters` in `value`, ignoring the parts `placeholders` matches (format placeholders). */
 function strippedIn(value: string, strip: string, placeholders?: RegExp): string[] {
   const text = placeholders ? value.replace(placeholders, '') : value;
   return [...new Set([...strip].filter((c) => text.includes(c)))];
@@ -75,7 +76,6 @@ function strippedIn(value: string, strip: string, placeholders?: RegExp): string
 export function strippedCharacterIssues(spec: PdfLayoutSpec): StrippedCharacterIssue[] {
   const strip = spec.stripCharacters;
   if (!strip) return [];
-  const directives = /%./g;
   const issues: StrippedCharacterIssue[] = [];
   const check = (path: string, what: string, value: string, placeholders?: RegExp) => {
     const characters = strippedIn(value, strip, placeholders);
@@ -84,9 +84,10 @@ export function strippedCharacterIssues(spec: PdfLayoutSpec): StrippedCharacterI
   if (spec.period) {
     check('spec.period.prefix', 'The text before the period’s dates', spec.period.prefix);
     check('spec.period.separator', 'The word between the period’s dates', spec.period.separator);
-    check('spec.period.dateFormat', 'The statement period’s date format', spec.period.dateFormat, directives);
+    // Only a date format's literal text is looked for as written; its codes (mmm, yyyy) aren't.
+    check('spec.period.dateFormat', 'The statement period’s date format', dateFormatLiterals(spec.period.dateFormat));
   }
-  check('spec.transactions.dateFormat', 'The transaction date format', spec.transactions.dateFormat, directives);
+  check('spec.transactions.dateFormat', 'The transaction date format', dateFormatLiterals(spec.transactions.dateFormat));
   spec.fields.forEach((f, i) => check(`spec.fields.${i}.labels`, `The labels of field rule ${i + 1}`, f.labels.join('\n')));
   if (spec.accountSections) check('spec.accountSections.numberFormat', 'The account number format', spec.accountSections.numberFormat, /[#?*]/g);
   return issues;

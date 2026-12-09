@@ -1,5 +1,6 @@
 import type { StatementColumns, StatementFormatSettings, StatementParserKind } from '../../../../shared/types';
-import { capwords, compileDateFormat, isoDate, pyFloat, strptime } from './python-compat';
+import { compileDateFormat, parseDate as readDate } from '../../../../shared/date-format';
+import { capwords, isoDate, pyFloat } from './python-compat';
 
 export interface ParsedRecord {
   type: 'expense' | 'deposit';
@@ -36,7 +37,7 @@ const currency = (s: string | undefined) => (s === undefined ? null : pyFloat(s.
 function parseDate(value: string | undefined, formats: string[]): string | null {
   if (value === undefined) return null;
   for (const f of formats) {
-    const d = strptime(value.trim(), f);
+    const d = readDate(value.trim(), f);
     if (d) return isoDate(d);
   }
   return null;
@@ -89,7 +90,8 @@ export function parseRows(rows: string[][], parser: StatementParserKind, setting
   if (rows.length < settings.headerRows + (settings.columnCount === null ? 1 : 0)) {
     return { records, warnings: [`${ctx.fileName} is empty or has fewer rows than the format's header.`], unknownAccountNumbers: [] };
   }
-  // Formats saved before the validator rejected them (e.g. a repeated directive) are skipped, never run.
+  // Formats saved before the validator rejected them (e.g. a repeated code, or an old Python-style format the
+  // Excel migration couldn't convert exactly) are skipped, never run.
   const dateFormats = settings.dateFormats.filter((f) => {
     try {
       compileDateFormat(f);

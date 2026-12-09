@@ -2,7 +2,8 @@ import type { PdfFieldName, PdfFieldRule, PdfLayoutSpec, PdfPeriodSpec, PdfRowRo
 import { accountNumberPattern, readAccountNumber, strippedCharacterIssues, strippedCharacterWarning } from '../../../../shared/pdf-layout-checks';
 import { readCsv } from './csv';
 import { extractPdfPages, pageGridRows, type PdfPage } from './pdf-text';
-import { compileDateFormat, isoDate, pyFloat, splitlines, strptime, type PyDate } from './python-compat';
+import { compileDateFormat, hasYear, parseDate, withoutYear, type CalendarDate } from '../../../../shared/date-format';
+import { isoDate, pyFloat, splitlines } from './python-compat';
 
 /**
  * The generic PDF statement engine. A layout (PdfLayoutSpec, stored in the database) says where things are;
@@ -22,14 +23,14 @@ export const PDF_ROW_SETTINGS: Record<StatementParserKind, StatementFormatSettin
     columnCount: 5,
     columns: { account: 0, date: 1, description: 2, cheque: null, debit: 3, credit: 4 },
     headerNames: null,
-    dateFormats: ['%Y-%m-%d'],
+    dateFormats: ['yyyy-mm-dd'],
   },
   card: {
     headerRows: 0,
     columnCount: 3,
     columns: { account: null, date: 0, description: 1, cheque: null, debit: 2, credit: 2 },
     headerNames: null,
-    dateFormats: ['%Y-%m-%d'],
+    dateFormats: ['yyyy-mm-dd'],
   },
 };
 
@@ -37,19 +38,9 @@ export const PDF_ROW_SETTINGS: Record<StatementParserKind, StatementFormatSettin
 const MAX_MATCH_TEXT = 2_000;
 
 const money = (n: number) => n.toFixed(2);
-const cmp = (a: PyDate, b: PyDate) => isoDate(a).localeCompare(isoDate(b));
+const cmp = (a: CalendarDate, b: CalendarDate) => isoDate(a).localeCompare(isoDate(b));
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const escape = (s: string) => s.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&');
-
-export const hasYear = (format: string) => /%[Yy]/.test(format);
-
-/** The format with its year directive (and the separator next to it) removed: "%b %d %Y" → "%b %d", "%Y-%m-%d" → "%m-%d". */
-export function withoutYear(format: string): string {
-  return format
-    .replace(/%[Yy]/, '')
-    .replace(/^[\s\-/.]+|[\s\-/.]+$/g, '')
-    .replace(/([\s\-/.])[\s\-/.]+/g, '$1');
-}
 
 /** A date format's pattern without anchors or named groups, to embed in a larger pattern. */
 function dateSource(format: string): string {
@@ -76,14 +67,14 @@ export function periodPattern(p: PdfPeriodSpec): RegExp {
 }
 
 /** Reads a matched period; a start without a year takes the end's, or the one before when that would put it after the end. */
-export function readPeriod(p: PdfPeriodSpec, from: string, to: string): { start: PyDate; end: PyDate } | null {
-  const end = strptime(to, p.dateFormat);
+export function readPeriod(p: PdfPeriodSpec, from: string, to: string): { start: CalendarDate; end: CalendarDate } | null {
+  const end = parseDate(to, p.dateFormat);
   if (!end) return null;
-  let start = strptime(from, p.dateFormat);
+  let start = parseDate(from, p.dateFormat);
   if (!start) {
-    const format = `${withoutYear(p.dateFormat)} %Y`;
-    start = strptime(`${from} ${end.year}`, format);
-    if (start && cmp(start, end) > 0) start = strptime(`${from} ${end.year - 1}`, format);
+    const format = `${withoutYear(p.dateFormat)} yyyy`;
+    start = parseDate(`${from} ${end.year}`, format);
+    if (start && cmp(start, end) > 0) start = parseDate(`${from} ${end.year - 1}`, format);
   }
   return start ? { start, end } : null;
 }
@@ -171,9 +162,9 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
   const yearInFormat = hasYear(t.dateFormat);
 
   const fields: { accountNumber: string | null; totalDebits: number | null; totalCredits: number | null } = { accountNumber: null, totalDebits: null, totalCredits: null };
-  let start: PyDate | null = null;
-  let end: PyDate | null = null;
-  let txDate: PyDate | null = null;
+  let start: CalendarDate | null = null;
+  let end: CalendarDate | null = null;
+  let txDate: CalendarDate | null = null;
   /** everyRow: the current transaction's description. */
   let description: string | null = null;
   /** dayGroups: description lines held until the line with the amount. */
@@ -190,11 +181,11 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
   };
 
   /** The date in a date cell, or null when it isn't one (or, without a year, falls outside the period). */
-  const dateOf = (value: string): PyDate | null => {
-    if (yearInFormat) return strptime(value, t.dateFormat);
+  const dateOf = (value: string): CalendarDate | null => {
+    if (yearInFormat) return parseDate(value, t.dateFormat);
     if (!start || !end) return null;
     for (const year of [end.year, start.year]) {
-      const dt = strptime(`${value} ${year}`, `${t.dateFormat} %Y`);
+      const dt = parseDate(`${value} ${year}`, `${t.dateFormat} yyyy`);
       if (!dt) break;
       if (cmp(start, dt) <= 0 && cmp(dt, end) <= 0) return dt;
     }
@@ -262,7 +253,7 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
     reconcile(`${fileName} (account ${number || 'without a number'})`, section, true);
   };
 
-  const emit = (date: PyDate, text: string, amounts: ReturnType<typeof amountsOf>) => {
+  const emit = (date: CalendarDate, text: string, amounts: ReturnType<typeof amountsOf>) => {
     const iso = isoDate(date);
     out.push(spec.kind === 'bank' ? [fields.accountNumber ?? '', iso, text, amounts.debitText, amounts.creditText] : [iso, text, amounts.signedText]);
     transactions.push({ date: iso, description: text, debit: amounts.debit || null, credit: amounts.credit || null, accountNumber: spec.kind === 'bank' ? fields.accountNumber : null });
@@ -280,7 +271,7 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
    * when a line with other content ends it ("Total withdrawals", "CONTINUED…"), at a page break, or at the end.
    */
   const trailing = t.rowStyle === 'everyRow' && t.descriptionAfterAmount === true;
-  let open: { date: PyDate; lines: string[]; amounts: ReturnType<typeof amountsOf> | null; page: number } | null = null;
+  let open: { date: CalendarDate; lines: string[]; amounts: ReturnType<typeof amountsOf> | null; page: number } | null = null;
   const flush = () => {
     if (open?.amounts) emit(open.date, open.lines.join(' '), open.amounts);
     open = null;
