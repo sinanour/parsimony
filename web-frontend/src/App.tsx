@@ -297,8 +297,8 @@ function SignedInShell({ dark, setDark }: ShellProps) {
         }
         toolsHide
         contentType={CONTENT_TYPE[location.pathname] ?? 'default'}
-        // The PDF layout editor (create and edit) uses the whole width: the page preview needs the room.
-        maxContentWidth={layoutEditor ? Number.MAX_VALUE : undefined}
+        // Every page uses the whole width of the window.
+        maxContentWidth={Number.MAX_VALUE}
         content={
           <Routes>
             <Route path="/" element={<DashboardPage />} />
