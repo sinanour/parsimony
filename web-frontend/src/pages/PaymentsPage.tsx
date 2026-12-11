@@ -20,68 +20,77 @@ import PaymentModal from '../components/PaymentModal';
 import { useApp } from '../context/AppContext';
 import { useAsync } from '../hooks/useAsync';
 import { formatMoney } from '../utils/format';
-import { periodLabel } from '../components/PayeeModal';
+import { periodLabel, usePayeeEditor } from '../components/PayeeModal';
 import { useAuth } from '../context/AuthContext';
 
 const PAGE_SIZE = 50;
 
-function UpcomingTab({ onPay, version }: { onPay: (payeeIdx: number) => void; version: number }) {
+function UpcomingTab({ onPay, onPayeeSaved, version }: { onPay: (payeeIdx: number) => void; onPayeeSaved: () => void; version: number }) {
   const { canEdit } = useAuth();
   const upcoming = useAsync(() => api.payments.upcoming(), [version]);
+  const payeeEditor = usePayeeEditor(onPayeeSaved);
   const [show, setShow] = useState<'due' | 'all'>('due');
   const items = (upcoming.data ?? []).filter((p) => show === 'all' || p.isUpcoming);
   return (
-    <Table<UpcomingPayment>
-      variant="borderless"
-      loading={upcoming.loading}
-      loadingText="Loading"
-      items={items}
-      trackBy="payeeIdx"
-      header={
-        <Header
-          counter={`(${items.length})`}
-          description="Next due date = last payment + the payee's frequency. Only active payees with at least one payment appear."
-          actions={
-            <SegmentedControl
-              label="Show"
-              selectedId={show}
-              onChange={(e) => setShow(e.detail.selectedId as 'due' | 'all')}
-              options={[
-                { id: 'due', text: 'Due soon' },
-                { id: 'all', text: 'All active payees' },
-              ]}
-            />
-          }
-        >
-          Upcoming bills
-        </Header>
-      }
-      empty={<EmptyState title="Nothing due" subtitle="No bills are due in the next couple of weeks." />}
-      columnDefinitions={[
-        { id: 'payee', header: 'Payee', cell: (p) => p.payee, isRowHeader: true },
-        { id: 'category', header: 'Category', cell: (p) => p.payeeCategory || '—' },
-        { id: 'due', header: 'Next due', cell: (p) => p.nextPaymentDate },
-        { id: 'status', header: 'Status', cell: (p) => <DueStatus p={p} /> },
-        { id: 'last', header: 'Last payment', cell: (p) => `${formatMoney(p.amount)} on ${p.lastPaymentDate}` },
-        { id: 'period', header: 'Frequency', cell: (p) => periodLabel(p.paymentPeriod) },
-        { id: 'from', header: 'Paid from', cell: (p) => p.payerAccountName },
-        {
-          id: 'pay',
-          header: 'Actions',
-          cell: (p) =>
-            canEdit && (
-              <ResponsiveButton
-                iconName="add-plus"
-                mobileIcon="add-plus"
-                mobileAriaLabel={`Record payment to ${p.payee}`}
-                onClick={() => onPay(p.payeeIdx)}
-              >
-                Record payment
-              </ResponsiveButton>
-            ),
-        },
-      ]}
-    />
+    <>
+      <Table<UpcomingPayment>
+        variant="borderless"
+        loading={upcoming.loading}
+        loadingText="Loading"
+        items={items}
+        trackBy="payeeIdx"
+        header={
+          <Header
+            counter={`(${items.length})`}
+            description="Next due date = last payment + the payee's frequency. Only active payees with at least one payment appear."
+            actions={
+              <SegmentedControl
+                label="Show"
+                selectedId={show}
+                onChange={(e) => setShow(e.detail.selectedId as 'due' | 'all')}
+                options={[
+                  { id: 'due', text: 'Due soon' },
+                  { id: 'all', text: 'All active payees' },
+                ]}
+              />
+            }
+          >
+            Upcoming bills
+          </Header>
+        }
+        empty={<EmptyState title="Nothing due" subtitle="No bills are due in the next couple of weeks." />}
+        columnDefinitions={[
+          {
+            id: 'payee',
+            header: 'Payee',
+            cell: (p) => (canEdit ? <EditLink onClick={() => payeeEditor.edit(p.payeeIdx)} ariaLabel={`Edit payee ${p.payee}`}>{p.payee}</EditLink> : p.payee),
+            isRowHeader: true,
+          },
+          { id: 'category', header: 'Category', cell: (p) => p.payeeCategory || '—' },
+          { id: 'due', header: 'Next due', cell: (p) => p.nextPaymentDate },
+          { id: 'status', header: 'Status', cell: (p) => <DueStatus p={p} /> },
+          { id: 'last', header: 'Last payment', cell: (p) => `${formatMoney(p.amount)} on ${p.lastPaymentDate}` },
+          { id: 'period', header: 'Frequency', cell: (p) => periodLabel(p.paymentPeriod) },
+          { id: 'from', header: 'Paid from', cell: (p) => p.payerAccountName },
+          {
+            id: 'pay',
+            header: 'Actions',
+            cell: (p) =>
+              canEdit && (
+                <ResponsiveButton
+                  iconName="add-plus"
+                  mobileIcon="add-plus"
+                  mobileAriaLabel={`Record payment to ${p.payee}`}
+                  onClick={() => onPay(p.payeeIdx)}
+                >
+                  Record payment
+                </ResponsiveButton>
+              ),
+          },
+        ]}
+      />
+      {payeeEditor.modal}
+    </>
   );
 }
 
@@ -244,7 +253,7 @@ export default function PaymentsPage() {
         activeTabId={tab}
         onChange={(e) => setParams(e.detail.activeTabId === 'history' ? { tab: 'history' } : {})}
         tabs={[
-          { id: 'upcoming', label: 'Upcoming', content: <UpcomingTab version={version} onPay={(payeeIdx) => setModal({ payeeIdx })} /> },
+          { id: 'upcoming', label: 'Upcoming', content: <UpcomingTab version={version} onPay={(payeeIdx) => setModal({ payeeIdx })} onPayeeSaved={bump} /> },
           { id: 'history', label: 'History', content: <HistoryTab version={version} onEdit={(payment) => setModal({ payment })} onDelete={setDeleting} /> },
         ]}
       />

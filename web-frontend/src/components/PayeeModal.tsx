@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import Autosuggest from '@cloudscape-design/components/autosuggest';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
@@ -111,4 +111,39 @@ export default function PayeeModal({ payee, visible, onDismiss, onSaved }: { pay
       </Form>
     </Modal>
   );
+}
+
+/**
+ * Opens the edit dialog for a payee known only by id, as in lists of bills, which carry only part
+ * of each payee. It fetches the full record first, as there is no endpoint for a single payee.
+ * Render the returned `modal` once on the page.
+ */
+export function usePayeeEditor(onSaved: () => void): { edit: (payeeIdx: number) => Promise<void>; modal: ReactNode } {
+  const { notifyError, reloadMeta } = useApp();
+  const [editing, setEditing] = useState<Payee | null>(null);
+
+  const edit = async (payeeIdx: number) => {
+    try {
+      const payee = (await api.payees.list()).find((p) => p.payeeIdx === payeeIdx);
+      if (!payee) throw new Error('This payee no longer exists.');
+      setEditing(payee);
+    } catch (e) {
+      notifyError(e, 'Could not open payee');
+    }
+  };
+
+  const modal = (
+    <PayeeModal
+      visible={editing !== null}
+      payee={editing}
+      onDismiss={() => setEditing(null)}
+      onSaved={() => {
+        setEditing(null);
+        reloadMeta();
+        onSaved();
+      }}
+    />
+  );
+
+  return { edit, modal };
 }
