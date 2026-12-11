@@ -20,7 +20,7 @@ import PaymentModal from '../components/PaymentModal';
 import { useApp } from '../context/AppContext';
 import { useAsync } from '../hooks/useAsync';
 import { formatMoney } from '../utils/format';
-import { periodLabel } from './PayeesPage';
+import { periodLabel } from '../components/PayeeModal';
 import { useAuth } from '../context/AuthContext';
 
 const PAGE_SIZE = 50;

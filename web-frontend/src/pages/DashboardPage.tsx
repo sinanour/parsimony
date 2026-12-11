@@ -8,24 +8,39 @@ import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table from '@cloudscape-design/components/table';
-import { UNCATEGORIZED } from '../../../shared/types';
+import { UNCATEGORIZED, type Payee } from '../../../shared/types';
 import { api } from '../api/client';
-import { RouterLink } from '../components/common';
+import { EditLink, RouterLink } from '../components/common';
 import { DueStatus } from '../components/DueStatus';
 import { HuquqPaymentEstimate } from '../components/HuquqPaymentEstimate';
 import { ResponsiveButton } from '../components/ResponsiveButton';
+import PayeeModal from '../components/PayeeModal';
 import PaymentModal from '../components/PaymentModal';
 import PeriodTotalsChart from '../components/PeriodTotalsChart';
 import { useAsync } from '../hooks/useAsync';
 import { formatMoney } from '../utils/format';
+import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
 
 export default function DashboardPage() {
   const { canEdit } = useAuth();
   const dash = useAsync(() => api.dashboard(), []);
   const huquq = useAsync(() => api.reports.huquq(), []);
+  const { notifyError, reloadMeta } = useApp();
   const [payFor, setPayFor] = useState<number | null>(null);
+  const [editing, setEditing] = useState<Payee | null>(null);
   const d = dash.data;
+
+  // The bills list carries only part of each payee, so fetch the full record before opening the dialog.
+  const editPayee = async (payeeIdx: number) => {
+    try {
+      const payee = (await api.payees.list()).find((p) => p.payeeIdx === payeeIdx);
+      if (!payee) throw new Error('This payee no longer exists.');
+      setEditing(payee);
+    } catch (e) {
+      notifyError(e, 'Could not open payee');
+    }
+  };
 
   const countLink = (n: number | undefined, href: string) =>
     n === undefined ? '—' : n === 0 ? <StatusIndicator type="success">0</StatusIndicator> : <RouterLink href={href} fontSize="display-l">{n.toLocaleString()}</RouterLink>;
@@ -67,7 +82,12 @@ export default function DashboardPage() {
           variant="container"
           empty={<Box textAlign="center" color="inherit">Nothing due soon.</Box>}
           columnDefinitions={[
-            { id: 'payee', header: 'Payee', cell: (p) => p.payee, isRowHeader: true },
+            {
+              id: 'payee',
+              header: 'Payee',
+              cell: (p) => (canEdit ? <EditLink onClick={() => editPayee(p.payeeIdx)} ariaLabel={`Edit payee ${p.payee}`}>{p.payee}</EditLink> : p.payee),
+              isRowHeader: true,
+            },
             { id: 'due', header: 'Due', cell: (p) => p.nextPaymentDate },
             { id: 'status', header: 'Status', cell: (p) => <DueStatus p={p} /> },
             { id: 'last', header: 'Last payment', cell: (p) => `${formatMoney(p.amount)} on ${p.lastPaymentDate}` },
@@ -130,6 +150,17 @@ export default function DashboardPage() {
           ]}
         />
       </SpaceBetween>
+
+      <PayeeModal
+        visible={editing !== null}
+        payee={editing}
+        onDismiss={() => setEditing(null)}
+        onSaved={() => {
+          setEditing(null);
+          dash.reload();
+          reloadMeta();
+        }}
+      />
 
       <PaymentModal
         visible={payFor !== null}
