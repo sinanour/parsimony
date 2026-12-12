@@ -4,10 +4,12 @@ import Container from '@cloudscape-design/components/container';
 import ContentLayout from '@cloudscape-design/components/content-layout';
 import Grid from '@cloudscape-design/components/grid';
 import Header from '@cloudscape-design/components/header';
+import Icon from '@cloudscape-design/components/icon';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table from '@cloudscape-design/components/table';
+import { lineHeightDisplayL } from '@cloudscape-design/design-tokens';
 import { UNCATEGORIZED } from '../../../shared/types';
 import { api } from '../api/client';
 import { EditLink, RouterLink } from '../components/common';
@@ -29,8 +31,18 @@ export default function DashboardPage() {
   const payeeEditor = usePayeeEditor(() => dash.reload());
   const d = dash.data;
 
-  const countLink = (n: number | undefined, href: string) =>
-    n === undefined ? '—' : n === 0 ? <StatusIndicator type="success">0</StatusIndicator> : <RouterLink href={href} fontSize="display-l">{n.toLocaleString()}</RouterLink>;
+  // StatusIndicator can't be enlarged, so the zero state rebuilds it, centered in the height of the link's line to keep the widgets equally tall.
+  const countLink = (n: number | undefined, href: string) => {
+    if (n === undefined) return '—';
+    if (n > 0) return <RouterLink href={href} fontSize="display-l">{n.toLocaleString()}</RouterLink>;
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', height: lineHeightDisplayL }}>
+        <Box variant="span" fontSize="heading-xl" color="text-status-success">
+          <Icon name="status-positive" size="inherit" /> 0
+        </Box>
+      </div>
+    );
+  };
 
   return (
     <ContentLayout header={<Header variant="h1">Dashboard</Header>}>
