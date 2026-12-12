@@ -9,6 +9,7 @@ import Icon, { type IconProps } from '@cloudscape-design/components/icon';
 import Spinner from '@cloudscape-design/components/spinner';
 import SideNavigation, { type SideNavigationProps } from '@cloudscape-design/components/side-navigation';
 import TopNavigation from '@cloudscape-design/components/top-navigation';
+import { spaceScaledL } from '@cloudscape-design/design-tokens';
 import { applyMode, Mode } from '@cloudscape-design/global-styles';
 import { AppProvider, useApp } from './context/AppContext';
 import { useAuth } from './context/AuthContext';
@@ -40,6 +41,18 @@ function link(text: string, href: string, icon: IconProps.Name): SideNavigationP
   return { type: 'link', text, href, icon: <Icon name={icon} /> };
 }
 
+/**
+ * A side-navigation section whose links are indented under its header. Cloudscape aligns links that
+ * have icons with the header, so the indent goes before each icon, which keeps the whole row clickable.
+ */
+function section(text: string, links: SideNavigationProps.Link[]): SideNavigationProps.Section {
+  return {
+    type: 'section',
+    text,
+    items: links.map((l) => ({ ...l, icon: <span style={{ paddingInlineStart: spaceScaledL }}>{l.icon}</span> })),
+  };
+}
+
 /** Links only shown to administrators. */
 const ADMIN_ONLY = ['/admin/users', '/admin/audit'];
 /** Links hidden from users who can't change data. */
@@ -48,43 +61,27 @@ const EDIT_ONLY = ['/import', '/statement-formats', '/pdf-layouts'];
 const NAV_ITEMS: SideNavigationProps.Item[] = [
   link('Dashboard', '/', 'grid-view'),
   { type: 'divider' },
-  {
-    type: 'section',
-    text: 'Bills',
-    items: [link('Payments', '/payments', 'calendar'), link('Payees', '/payees', 'contact')],
-  },
-  {
-    type: 'section',
-    text: 'Transactions',
-    items: [
-      link('Expenses', '/expenses', 'arrow-up'),
-      link('Deposits', '/deposits', 'arrow-down'),
-      link('Categorization rules', '/rules', 'filter'),
-      link('Import statements', '/import', 'upload'),
-      link('Corporate export', '/reports/corporate', 'download'),
-    ],
-  },
-  {
-    type: 'section',
-    text: 'Reports',
-    items: [
-      link("Huqúqu'lláh", '/reports/huquq', 'heart'),
-      link('Payment totals', '/reports/payment-totals', 'bar-chart'),
-      link('Statement coverage', '/reports/coverage', 'check'),
-    ],
-  },
+  section('Bills', [link('Payments', '/payments', 'calendar'), link('Payees', '/payees', 'contact')]),
+  section('Transactions', [
+    link('Expenses', '/expenses', 'arrow-up'),
+    link('Deposits', '/deposits', 'arrow-down'),
+    link('Categorization rules', '/rules', 'filter'),
+    link('Import statements', '/import', 'upload'),
+    link('Corporate export', '/reports/corporate', 'download'),
+  ]),
+  section('Reports', [
+    link("Huqúqu'lláh", '/reports/huquq', 'heart'),
+    link('Payment totals', '/reports/payment-totals', 'bar-chart'),
+    link('Statement coverage', '/reports/coverage', 'check'),
+  ]),
   { type: 'divider' },
-  {
-    type: 'section',
-    text: 'Administration',
-    items: [
-      link('Accounts', '/accounts', 'folder'),
-      link('Statement formats', '/statement-formats', 'settings'),
-      link('PDF Layouts', '/pdf-layouts', 'file'),
-      link('Users', '/admin/users', 'group'),
-      link('Audit log', '/admin/audit', 'history'),
-    ],
-  },
+  section('Administration', [
+    link('Accounts', '/accounts', 'folder'),
+    link('Statement formats', '/statement-formats', 'settings'),
+    link('PDF Layouts', '/pdf-layouts', 'file'),
+    link('Users', '/admin/users', 'group'),
+    link('Audit log', '/admin/audit', 'history'),
+  ]),
 ];
 
 const TITLES: Record<string, string> = {
