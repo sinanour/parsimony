@@ -16,8 +16,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 26
           cache: npm
@@ -40,10 +40,10 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       # The Node.js the binaries embed. setup-node installs the official build, which can host a single
       # executable application, so build-binary.mjs uses it as is.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 26
           cache: npm
@@ -67,7 +67,7 @@ jobs:
           version="${GITHUB_REF_NAME}"
           [[ "$GITHUB_REF_TYPE" == tag ]] || version="$(./build/binary/parsimony* --version)-${GITHUB_SHA::7}"
           npm run build:installer -- --name "parsimony-${version}-${{ matrix.target }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: parsimony-${{ matrix.target }}
           path: build/installer/parsimony-*
@@ -80,7 +80,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: parsimony-*
           path: release
