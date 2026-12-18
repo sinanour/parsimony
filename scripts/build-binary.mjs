@@ -43,6 +43,12 @@ const version =
 
 const run = (cmd, argv, opts = {}) => execFileSync(cmd, argv, { stdio: 'inherit', cwd: root, ...opts });
 
+/**
+ * The system's bsdtar, which also unpacks .zip files: Windows' own tar.exe, not whichever tar comes first on the
+ * PATH. Under Git Bash (the release workflow's shell) that is GNU tar, which reads D:\… as a remote host:path.
+ */
+const systemTar = () => (isWindows ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar');
+
 function* walk(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, entry.name);
@@ -78,7 +84,7 @@ async function seaCapableNode() {
   fs.mkdirSync(cache, { recursive: true });
   const file = path.join(cache, archive);
   fs.writeFileSync(file, data);
-  run('tar', ['-xf', file, '-C', cache]); // bsdtar on macOS and Windows also reads .zip
+  run(systemTar(), ['-xf', file, '-C', cache]);
   fs.rmSync(file);
   return exe;
 }

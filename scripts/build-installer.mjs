@@ -39,6 +39,12 @@ function fail(message) {
 
 const run = (cmd, argv, opts = {}) => execFileSync(cmd, argv, { stdio: 'inherit', cwd: root, ...opts });
 
+/**
+ * The system's bsdtar, which also unpacks .zip files: Windows' own tar.exe, not whichever tar comes first on the
+ * PATH. Under Git Bash (the release workflow's shell) that is GNU tar, which reads D:\… as a remote host:path.
+ */
+const systemTar = () => (isWindows ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar');
+
 const binary = path.join(root, 'build', 'binary', isWindows ? 'parsimony.exe' : 'parsimony');
 if (!fs.existsSync(binary)) fail(`${path.relative(root, binary)} is missing; run npm run build:binary first.`);
 const version = execFileSync(binary, ['--version'], { encoding: 'utf8' }).trim();
@@ -205,7 +211,7 @@ async function webview2Sdk() {
   fs.mkdirSync(dir, { recursive: true });
   const nupkg = path.join(dir, 'package.zip');
   fs.writeFileSync(nupkg, data);
-  run('tar', ['-xf', nupkg, '-C', dir]); // a .nupkg is a zip; bsdtar on Windows reads it
+  run(systemTar(), ['-xf', nupkg, '-C', dir]); // a .nupkg is a zip
   fs.rmSync(nupkg);
   return dir;
 }
