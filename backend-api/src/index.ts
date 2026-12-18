@@ -68,9 +68,10 @@ export const listening = new Promise<void>((resolve) =>
 );
 export const setupCode = app.setupCode;
 
-for (const sig of ['SIGINT', 'SIGTERM'] as const) {
-  process.on(sig, () => {
-    app.server.close(() => process.exit(0));
-    app.server.closeAllConnections();
-  });
+/** Stops accepting requests, closes open connections and the database (on the server's 'close'), then exits. */
+export function shutdown(): void {
+  app.server.close(() => process.exit(0));
+  app.server.closeAllConnections();
 }
+
+for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, shutdown);

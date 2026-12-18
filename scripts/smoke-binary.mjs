@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Checks that a built binary works: it reports its version, starts with an empty data directory, applies the
-// migrations, answers /api/health and serves the web app. Usage: node scripts/smoke-binary.mjs [path-to-binary]
+// migrations, answers /api/health and serves the web app. Then it checks what the desktop launcher relies on
+// (packaging/desktop/parsimony-desktop.c): `parsimony app --desktop` reports its address, with the setup code, and
+// stops gracefully when its standard input closes. Usage: node scripts/smoke-binary.mjs [path-to-binary]
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -67,4 +69,61 @@ try {
   server.kill();
   await exited;
   fs.rmSync(cwd, { recursive: true, force: true });
+}
+
+if (!process.exitCode) await smokeDesktop();
+
+async function smokeDesktop() {
+  // The app's folder (bin.ts appDir) goes in an empty home directory, on every platform.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'parsimony-smoke-home-'));
+  const port = await freePort();
+  const env = {
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
+    XDG_DATA_HOME: path.join(home, '.local', 'share'),
+    PORT: String(port),
+    HOST: '127.0.0.1',
+    JWT_SECRET: '',
+    DATA_DIR: '',
+    WEB_DIST: '',
+    DATABASE_PATH: '',
+    ADMIN_EMAIL: '',
+    ADMIN_PASSWORD: '',
+  };
+  const app = spawn(binary, ['app', '--desktop'], { cwd: home, env, stdio: ['pipe', 'pipe', 'pipe'] });
+  let log = '';
+  app.stderr.on('data', (c) => (log += c));
+  const ready = new Promise((resolve) => {
+    app.stdout.on('data', (c) => {
+      log += c;
+      const url = /^PARSIMONY_READY (\S+)\r?$/m.exec(log)?.[1];
+      if (url) resolve(url);
+    });
+  });
+  const exited = new Promise((resolve) => app.on('exit', (code, signal) => resolve(signal ?? code)));
+  const within = (promise, ms, what) =>
+    Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error(`${what} within ${ms / 1000} s`)), ms))]);
+  try {
+    const url = await within(Promise.race([ready, exited.then((c) => Promise.reject(new Error(`it exited (${c})`)))]), 20000, 'no PARSIMONY_READY line');
+    const base = `http://127.0.0.1:${port}`;
+    if (!url.startsWith(`${base}/?setup=`)) throw new Error(`PARSIMONY_READY ${url}: expected ${base}/?setup=<code>`);
+    if (!(await fetch(`${base}/api/health`)).ok) throw new Error('/api/health did not answer');
+    console.log(`desktop: PARSIMONY_READY ${base}/?setup=…`);
+
+    app.stdin.end(); // what the launcher does when it quits
+    const code = await within(exited, 10000, 'it did not stop after its standard input closed');
+    if (code !== 0) throw new Error(`it exited with ${code} after its standard input closed, expected 0`);
+    const stillUp = await fetch(`${base}/api/health`).then(() => true, () => false);
+    if (stillUp) throw new Error('the server still answers after exiting');
+    console.log('desktop: stopped gracefully when its standard input closed');
+    console.log('OK');
+  } catch (e) {
+    fail(`app --desktop: ${e.message}\n--- output ---\n${log}`);
+  } finally {
+    app.kill();
+    await exited;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 }

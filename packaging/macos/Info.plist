@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Parsimony.app. scripts/build-installer.mjs fills in the version. -->
+<!-- Parsimony.app. scripts/build-installer.mjs fills in the version. Contents/MacOS holds parsimony-desktop, the
+     launcher that shows Parsimony in its own window (packaging/desktop/parsimony-desktop.c), and parsimony, the server
+     it runs, which also provides the command-line tools. -->
 <plist version="1.0">
 <dict>
   <key>CFBundleIdentifier</key>
@@ -10,7 +12,7 @@
   <key>CFBundleDisplayName</key>
   <string>Parsimony</string>
   <key>CFBundleExecutable</key>
-  <string>parsimony</string>
+  <string>parsimony-desktop</string>
   <key>CFBundleIconFile</key>
   <string>Parsimony</string>
   <key>CFBundlePackageType</key>
@@ -25,8 +27,15 @@
   <string>public.app-category.finance</string>
   <key>LSMinimumSystemVersion</key>
   <string>13.5</string>
-  <!-- The server has no windows: it runs in the background and the app opens it in the browser. -->
-  <key>LSUIElement</key>
+  <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key>
+  <true/>
+  <!-- The window shows the server on this machine, over plain HTTP. -->
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
 </dict>
 </plist>

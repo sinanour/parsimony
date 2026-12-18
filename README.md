@@ -32,7 +32,7 @@ web-frontend/   React single-page app
 deployment/     Dockerfiles, nginx, Compose (+ Caddy), a CLI that deploys over SSH, and Fly.io Sprite scripts
 shared/         API types used by both sides
 scripts/        Building and smoke-testing the standalone binary, and packaging it as installers
-packaging/      Flatpak manifest, macOS app bundle and Windows Installer sources for those installers
+packaging/      Flatpak manifest, macOS app bundle, Windows Installer sources, and the desktop app (C)
 docs/           Specification, design and README screenshots
 ```
 
@@ -128,9 +128,11 @@ MSI for x64). Each one carries the server, the web app and Node.js, so the machi
 | macOS | Open the DMG and drag **Parsimony** to Applications | **Parsimony** in Applications |
 | Windows | Run the MSI | **Parsimony** in the Start menu |
 
-Starting it runs the server on http://127.0.0.1:3001 and opens it in your browser; on a new
-installation the setup form already holds the one-time setup code. Starting it again while it runs just
-opens the browser. The app keeps its `.env`, database and backups in its own folder:
+On macOS and Windows, Parsimony opens in a window of its own and runs its server on
+http://127.0.0.1:3001 in the background. On a new installation the setup form already holds the one-time
+setup code. Quitting the app (⌘Q, or closing the window) stops the server cleanly. On Linux, starting
+it runs the server and opens it in your browser; starting it again while it runs just opens the browser.
+The app keeps its `.env`, database and backups in its own folder:
 
 | Platform | Folder |
 | -------- | ------ |
@@ -138,8 +140,9 @@ opens the browser. The app keeps its `.env`, database and backups in its own fol
 | macOS | `~/Library/Application Support/Parsimony` |
 | Windows | `%LOCALAPPDATA%\Parsimony` |
 
-On Windows the server runs in a console window; close it to stop Parsimony. On macOS and Linux it runs
-in the background: stop it with `pkill -x parsimony` or `flatpak kill io.github.sinanour.Parsimony`.
+On Linux the server keeps running in the background: stop it with
+`flatpak kill io.github.sinanour.Parsimony`. The Windows app needs the Microsoft Edge WebView2 Runtime,
+which comes with Windows 11 and current versions of Windows 10.
 
 The command-line tools work on that folder through `parsimony app`:
 
@@ -168,8 +171,15 @@ behaves like `npm start`:
 Settings then come from the environment and from a `.env` file in the **current directory**. Relative
 paths, including the default `DATA_DIR` (`./data`), are resolved against the current directory too.
 
-To build the binary and the installer for the computer you're on (needs Node.js 26+; on Linux also
-`flatpak` and `flatpak-builder`, on Windows the [WiX Toolset 5](https://wixtoolset.org) `wix` command):
+To build the binary and the installer for the computer you're on, you need Node.js 26+, plus:
+
+* on Linux, `flatpak` and `flatpak-builder`;
+* on macOS, the Xcode Command Line Tools (`clang`);
+* on Windows, the [WiX Toolset 5](https://wixtoolset.org) `wix` command and Visual Studio or its Build Tools with the C++ workload.
+
+On macOS and Windows the installer also contains the desktop app,
+[packaging/desktop/parsimony-desktop.c](packaging/desktop/parsimony-desktop.c): a small C program that
+shows Parsimony in the system's web view and runs the server.
 
 ```bash
 npm install

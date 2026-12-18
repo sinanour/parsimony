@@ -59,7 +59,9 @@ jobs:
             dotnet tool install --global wix --version 5.0.2
             echo "$USERPROFILE\\.dotnet\\tools" >> "$GITHUB_PATH"
           fi
-      # A Flatpak bundle on Linux, a DMG on macOS, an MSI on Windows (scripts/build-installer.mjs).
+      # A Flatpak bundle on Linux, a DMG on macOS, an MSI on Windows (scripts/build-installer.mjs). On macOS and
+      # Windows it also compiles the desktop app (packaging/desktop/parsimony-desktop.c): with the runner's clang,
+      # or with the Visual Studio C++ tools preinstalled on windows-latest, which the script finds through vswhere.
       - name: Package
         run: |
           version="${GITHUB_REF_NAME}"

@@ -6,7 +6,10 @@
  *   parsimony demo-data       loads the demo dataset (as `npm run demo-data`)
  *   parsimony --version
  *   parsimony app [command]   as above, but in the user's Parsimony folder rather than the current directory; with
- *                             no command it also opens Parsimony in the browser (the installers' shortcuts run this)
+ *                             no command it also opens Parsimony in the browser (the Linux app menu entry runs this)
+ *   parsimony app --desktop   for the desktop launcher (packaging/desktop/parsimony-desktop.c, the macOS and Windows
+ *                             app): reports the address on stdout instead of opening a browser, and stops when its
+ *                             standard input closes. See openApp() for the protocol.
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -22,12 +25,10 @@ function appDir(): string {
   return path.join(process.env.XDG_DATA_HOME || path.join(home, '.local', 'share'), 'parsimony');
 }
 
-// macOS started the executable of Parsimony.app (the DMG's app bundle): run as `parsimony app`. Old versions of
-// macOS pass a -psn_… process serial number to apps they launch.
-process.argv = process.argv.filter((a, i) => i < 2 || !a.startsWith('-psn_'));
-const inAppBundle = process.platform === 'darwin' && /\.app\/Contents\/MacOS\/[^/]+$/.test(process.execPath);
-const appMode = process.argv[2] === 'app' || (inAppBundle && process.argv.length === 2);
-if (process.argv[2] === 'app') process.argv.splice(2, 1);
+const appMode = process.argv[2] === 'app';
+if (appMode) process.argv.splice(2, 1);
+const desktop = appMode && process.argv[2] === '--desktop';
+if (desktop) process.argv.splice(2, 1);
 // The working directory decides where .env and the data are found (config.ts), so change it before loading
 // anything. Inside a Flatpak the working directory means nothing to the user, so the app's folder is always used.
 if (appMode || process.env.FLATPAK_ID) {
@@ -57,6 +58,7 @@ Usage:
   parsimony --help          Print this help
   parsimony app [command]   Run a command in the installed app's folder rather than the current directory;
                             with no command, start the server and open it in the browser
+  parsimony app --desktop   Start the server for the desktop app's window (used by the app itself)
 
 Relative paths, such as the default DATA_DIR (./data), are resolved against the current directory.
 The installed app's folder is ${appDir()}.`;
@@ -92,7 +94,18 @@ switch (command) {
     process.exit(2);
 }
 
-/** Starts the server unless it is already running, then opens it in the browser. */
+/**
+ * Starts the server unless it is already running, then opens it in the browser.
+ *
+ * With --desktop, the desktop launcher shows Parsimony in its own window instead, and this prints one line on
+ * stdout for it (the server's log goes to the same pipe, so the line starts with a marker):
+ *
+ *   PARSIMONY_READY <url>     this process runs the server; it stops gracefully when its standard input closes,
+ *                             which the launcher does when it quits (or the system does if the launcher dies)
+ *   PARSIMONY_RUNNING <url>   a Parsimony server was already running there; this process exits
+ *
+ * The url includes ?setup=<code> when no users exist yet.
+ */
 async function openApp(): Promise<void> {
   const { loadDotEnv } = await import('./dotenv');
   const { loadConfig } = await import('./config');
@@ -112,14 +125,19 @@ async function openApp(): Promise<void> {
       () => false,
     ));
   if (running) {
-    console.log(`Parsimony is already running on ${base}`);
+    if (desktop) console.log(`PARSIMONY_RUNNING ${base}`);
+    else console.log(`Parsimony is already running on ${base}`);
   } else {
     const server = await import('./index');
     await server.listening;
     // A new installation: hand the one-time setup code to the setup form rather than make the user find the log.
     if (base && server.setupCode) base += `/?setup=${encodeURIComponent(server.setupCode)}`;
+    if (desktop) {
+      process.stdin.on('end', server.shutdown).on('error', server.shutdown).resume();
+      console.log(`PARSIMONY_READY ${base}`);
+    }
   }
-  if (base) openBrowser(base);
+  if (base && !desktop) openBrowser(base);
 }
 
 function openBrowser(url: string): void {

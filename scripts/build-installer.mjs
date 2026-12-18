@@ -3,14 +3,18 @@
 //
 //   Linux    build/installer/<name>.flatpak  a Flatpak bundle (needs flatpak and flatpak-builder)
 //   macOS    build/installer/<name>.dmg      a disk image holding Parsimony.app
-//   Windows  build/installer/<name>.msi      a Windows Installer package (needs the `wix` command of WiX Toolset 5)
+//   Windows  build/installer/<name>.msi      a Windows Installer package (needs the `wix` command of WiX Toolset 5
+//                                            and Visual Studio's C compiler, e.g. the Build Tools)
 //
 //   npm run build:installer
 //   npm run build:installer -- --name parsimony-1.2.3-macos-arm64   (default: parsimony-<version>-<os>-<arch>)
 //
-// Each installer's shortcut runs `parsimony app`, which keeps the data in the user's own Parsimony folder and opens
-// the browser (backend-api/src/bin.ts). The files the installers are made from are in packaging/.
+// On macOS and Windows the app is the desktop launcher (packaging/desktop/parsimony-desktop.c), compiled here: it
+// runs `parsimony app --desktop` and shows Parsimony in a window of its own, and stops the server when it quits.
+// On Linux the app menu entry runs `parsimony app`, which opens the browser. Either way the data is kept in the
+// user's own Parsimony folder (backend-api/src/bin.ts). The files the installers are made from are in packaging/.
 import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -22,6 +26,9 @@ const out = path.join(root, 'build', 'installer');
 const work = path.join(out, 'work');
 const isWindows = process.platform === 'win32';
 const APP_ID = 'io.github.sinanour.Parsimony';
+const launcherSource = path.join(packaging, 'desktop', 'parsimony-desktop.c');
+// The WebView2 SDK, for WebView2.h and the loader the Windows launcher links: pinned, and checked against this hash.
+const WEBVIEW2 = { version: '1.0.4402.50', sha256: 'ce932a5fc2e49a050839434eec3d31f8ff0b7cb8e2ffcc79cb541b256f4b1f2b' };
 
 const { values: args } = parseArgs({ options: { name: { type: 'string' } } });
 
@@ -53,7 +60,7 @@ const copy = (from, to) => {
 let installer;
 if (process.platform === 'linux') installer = flatpak();
 else if (process.platform === 'darwin') installer = dmg();
-else installer = msi();
+else installer = await msi();
 fs.rmSync(work, { recursive: true, force: true });
 
 const mb = (fs.statSync(installer).size / 1024 / 1024).toFixed(0);
@@ -87,8 +94,17 @@ function flatpak() {
 function dmg() {
   const volume = path.join(work, 'volume');
   const contents = path.join(volume, 'Parsimony.app', 'Contents');
-  copy(binary, path.join(contents, 'MacOS', 'parsimony'));
-  fs.chmodSync(path.join(contents, 'MacOS', 'parsimony'), 0o755);
+  // The server (and command-line tools) and, as the bundle's executable, the launcher that shows it in a window.
+  const server = path.join(contents, 'MacOS', 'parsimony');
+  copy(binary, server);
+  fs.chmodSync(server, 0o755);
+  const macArch = process.arch === 'arm64' ? 'arm64' : 'x86_64';
+  run('clang', [
+    '-std=c2x', '-O2', '-Wall', '-Wextra', '-arch', macArch, '-mmacosx-version-min=13.5',
+    '-framework', 'Cocoa', '-framework', 'WebKit',
+    '-o', path.join(contents, 'MacOS', 'parsimony-desktop'),
+    launcherSource,
+  ]);
   const plist = fs.readFileSync(path.join(packaging, 'macos', 'Info.plist'), 'utf8').replaceAll('@VERSION@', numericVersion);
   fs.writeFileSync(path.join(contents, 'Info.plist'), plist);
 
@@ -105,7 +121,8 @@ function dmg() {
   fs.mkdirSync(path.join(contents, 'Resources'));
   run('iconutil', ['-c', 'icns', iconset, '-o', path.join(contents, 'Resources', 'Parsimony.icns')]);
 
-  // An ad-hoc signature over the whole bundle; the app is not notarized (see the README).
+  // Ad-hoc signatures, on the server and then over the whole bundle; the app is not notarized (see the README).
+  run('codesign', ['--force', '--sign', '-', server]);
   run('codesign', ['--force', '--sign', '-', path.join(volume, 'Parsimony.app')]);
   fs.symlinkSync('/Applications', path.join(volume, 'Applications'));
 
@@ -123,9 +140,10 @@ function dmg() {
   }
 }
 
-function msi() {
+async function msi() {
   const ico = path.join(work, 'parsimony.ico');
   fs.writeFileSync(ico, icoFile([16, 24, 32, 48, 64, 128, 256].map((size) => [size, fs.readFileSync(path.join(icons, `parsimony-${size}.png`))])));
+  const launcher = await windowsLauncher(ico);
   const file = path.join(out, `${name}.msi`);
   run('wix', [
     'build',
@@ -137,6 +155,8 @@ function msi() {
     '-d',
     `Binary=${binary}`,
     '-d',
+    `Launcher=${launcher}`,
+    '-d',
     `Icon=${ico}`,
     '-d',
     `License=${path.join(root, 'LICENSE')}`,
@@ -144,6 +164,76 @@ function msi() {
     file,
   ]);
   return file;
+}
+
+/** Compiles the desktop launcher, parsimony-desktop.exe, with MSVC and the WebView2 SDK. */
+async function windowsLauncher(ico) {
+  const sdk = await webview2Sdk();
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+  const env = msvcEnvironment(arch);
+  const rc = path.join(work, 'parsimony-desktop.rc');
+  fs.writeFileSync(rc, `1 ICON "${ico.replaceAll('\\', '\\\\')}"\n`); // the window's and taskbar's icon
+  const res = path.join(work, 'parsimony-desktop.res');
+  run('rc', ['/nologo', '/fo', res, rc], { env });
+  const exe = path.join(work, 'parsimony-desktop.exe');
+  run(
+    'cl',
+    [
+      '/nologo', '/std:c11', '/O2', '/W3', '/MT', '/D_CRT_SECURE_NO_WARNINGS',
+      `/I${path.join(sdk, 'build', 'native', 'include')}`,
+      launcherSource, res,
+      `/Fe${exe}`, `/Fo${work}${path.sep}`,
+      '/link', '/SUBSYSTEM:WINDOWS', path.join(sdk, 'build', 'native', arch, 'WebView2LoaderStatic.lib'),
+    ],
+    { env, cwd: work },
+  );
+  return exe;
+}
+
+/** The WebView2 SDK (the Microsoft.Web.WebView2 NuGet package), downloaded once into build/webview2/. */
+async function webview2Sdk() {
+  const dir = path.join(root, 'build', 'webview2', WEBVIEW2.version);
+  if (fs.existsSync(path.join(dir, 'build', 'native', 'include', 'WebView2.h'))) return dir;
+  const url = `https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/${WEBVIEW2.version}/microsoft.web.webview2.${WEBVIEW2.version}.nupkg`;
+  console.log(`Downloading the WebView2 SDK ${WEBVIEW2.version}`);
+  const res = await fetch(url);
+  if (!res.ok) fail(`GET ${url}: HTTP ${res.status}`);
+  const data = Buffer.from(await res.arrayBuffer());
+  const actual = crypto.createHash('sha256').update(data).digest('hex');
+  if (actual !== WEBVIEW2.sha256) fail(`the WebView2 SDK's SHA-256 ${actual} does not match the pinned ${WEBVIEW2.sha256}`);
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const nupkg = path.join(dir, 'package.zip');
+  fs.writeFileSync(nupkg, data);
+  run('tar', ['-xf', nupkg, '-C', dir]); // a .nupkg is a zip; bsdtar on Windows reads it
+  fs.rmSync(nupkg);
+  return dir;
+}
+
+/** The environment for cl and rc: this one if they are on the PATH (a Developer prompt), else Visual Studio's. */
+function msvcEnvironment(arch) {
+  try {
+    execFileSync('where', ['cl'], { stdio: 'ignore' });
+    return process.env;
+  } catch {
+    // Not a Developer prompt: find Visual Studio (or its Build Tools) and take the environment vcvarsall.bat sets up.
+  }
+  const vswhere = path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
+  if (!fs.existsSync(vswhere)) fail('cannot find Visual Studio; install it or its Build Tools with the C++ workload.');
+  const vs = execFileSync(vswhere, ['-latest', '-products', '*', '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64', '-property', 'installationPath'], { encoding: 'utf8' }).trim();
+  const vcvars = vs && path.join(vs, 'VC', 'Auxiliary', 'Build', 'vcvarsall.bat');
+  if (!vcvars || !fs.existsSync(vcvars)) fail('cannot find Visual Studio\'s C compiler; install the C++ workload.');
+  const hostArch = arch === 'arm64' && process.arch !== 'arm64' ? 'x64_arm64' : arch;
+  const output = execFileSync('cmd.exe', ['/d', '/s', '/c', `""${vcvars}" ${hostArch} >nul && set"`], {
+    encoding: 'utf8',
+    windowsVerbatimArguments: true,
+  });
+  const env = {};
+  for (const line of output.split(/\r?\n/)) {
+    const i = line.indexOf('=');
+    if (i > 0) env[line.slice(0, i)] = line.slice(i + 1);
+  }
+  return env;
 }
 
 /** A Windows .ico holding the given PNG images ([size, data] pairs). */

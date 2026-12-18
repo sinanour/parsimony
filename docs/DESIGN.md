@@ -476,3 +476,52 @@ the URL (and the setup code on a first install). On failure: print container log
 and restart the previous release (or `down` on a first install).
 
 Version tags are `YYYYMMDD-HHMMSS[-gitsha]` in UTC.
+
+### 4.4 Standalone binary and desktop app
+
+`scripts/build-binary.mjs` bundles `backend-api/src/bin.ts` with esbuild into one ES module, and turns
+it into a Node.js single executable application. The built web app and the SQL migrations are embedded
+as assets. `scripts/build-installer.mjs` packages that executable from the files in `packaging/`:
+
+| Platform | Installer | What the user starts |
+|---|---|---|
+| Linux | Flatpak bundle | `parsimony app`: starts the server (unless it already runs), opens the default browser |
+| macOS | DMG with `Parsimony.app` | `Contents/MacOS/parsimony-desktop`, the bundle's executable; the server is `Contents/MacOS/parsimony` |
+| Windows | MSI | `parsimony-desktop.exe` (Start-menu shortcut); the server is `parsimony.exe`, next to it and on the PATH |
+
+The server binary keeps its name on every platform, so `parsimony app users list` works the same way
+everywhere.
+
+**The desktop launcher** (`packaging/desktop/parsimony-desktop.c`) is one C file with a `__APPLE__` half
+and a `_WIN32` half. The macOS half calls Cocoa and WebKit through the Objective-C runtime
+(`objc_msgSend` cast to each method's type, a delegate class built with `objc_allocateClassPair`, and
+clang blocks for completion handlers), so it needs no Objective-C compiler mode. The Windows half uses
+Win32 and the C COM interfaces of WebView2. Its event handlers are static COM objects with a fixed
+reference count. The installer build compiles it:
+
+* macOS: `clang -framework Cocoa -framework WebKit`, for the runner's architecture, with a minimum of macOS 13.5. The server and then the whole bundle get ad-hoc signatures.
+* Windows: MSVC with a static CRT (`/MT`) and the WebView2 SDK's static loader, so the executable depends on no DLLs beyond the system's. The SDK is the `Microsoft.Web.WebView2` NuGet package, at a pinned version checked against a pinned SHA-256 and cached in `build/webview2/`. `cl` comes from the current Developer prompt, or else from the Visual Studio installation that `vswhere` finds (via `vcvarsall.bat`). The `.ico` the MSI uses is compiled in as resource 1, the window's icon.
+
+The launcher and the server talk over the server's standard streams:
+
+```
+parsimony-desktop                                  parsimony app --desktop   (cwd: the app's folder)
+  spawn, stdin+stdout+stderr piped  ───────────▶   load .env, config; GET /api/health on the configured address
+                                                     ├─ answers: print "PARSIMONY_RUNNING <url>", exit
+                                                     └─ else: start the server, then print
+  read lines (and forward them to its own stdout)◀──   "PARSIMONY_READY <url>[/?setup=<code>]"
+  load <url> in the web view                         keep serving; watch stdin
+  ⌘Q / close window: close stdin  ─────────────▶   stdin 'end' → shutdown(): server.close(), closeAllConnections(),
+  wait ≤ 5 s, then SIGTERM/SIGKILL                   db.close() on 'close', exit 0
+  (TerminateProcess on Windows)
+```
+
+* **Why stdin, not a signal.** Windows has no SIGTERM: `TerminateProcess` gives the server no chance to close the database. A closed pipe works the same way on both platforms. It also covers a launcher that crashes or is killed, because the system closes the pipe then too, so the server never outlives its window.
+* **Stdout carries a marker line** because the server's log goes to the same pipe. The launcher keeps the last 4 KB of output. If the pipe closes before `PARSIMONY_READY`, or at any time after it (except after `PARSIMONY_RUNNING`, whose process exits by design), it shows the end of that output in an alert and quits.
+* **Which urls stay in the window**: those on the server's origin (scheme, host and port of the reported url), plus `about:`, `data:` and `blob:` urls. Other `http(s):` and `mailto:` urls go to the default browser (`NSWorkspace openURL:`, `ShellExecuteW`). Requests for a new window load in the same window, or go to the browser.
+* **macOS web view delegates.** WKWebView does nothing for file inputs, `<a download>` or `target="_blank"` unless the host app handles them. The delegate shows an `NSOpenPanel` for `runOpenPanelWithParameters`. Downloads become `WKDownload`s, saved where an `NSSavePanel` says; an existing file there is removed first, because the panel has already asked about replacing it. A new-window request is treated as described above. If the web content process crashes, the page is reloaded. `NSAllowsLocalNetworking` lets the web view load the plain-HTTP local server under App Transport Security. `LSUIElement` is not set, so the app has a Dock icon and a menu bar.
+* **Windows specifics.** The server starts with `CREATE_NO_WINDOW`, and only its own pipe ends are inheritable. WebView2's user data folder is `%LOCALAPPDATA%\Parsimony\WebView2`, because the default, next to the executable, is under Program Files. A second launch finds the first window by its class name and brings it forward. The status bar (the link-preview bubble) and DevTools are off.
+
+`scripts/smoke-binary.mjs` checks the server's half of this protocol on every platform in CI. It runs
+`app --desktop` with an empty home folder, expects `PARSIMONY_READY http://127.0.0.1:<port>/?setup=…`,
+closes stdin, and expects exit code 0 with the port no longer answering.
