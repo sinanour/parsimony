@@ -623,9 +623,38 @@ export type PnlPeriod = (typeof PNL_PERIODS)[number];
 
 export const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
+/** Days in each month, in a leap year. */
+export const MONTH_DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+/** The sections of the profit and loss statement an expense category can be in, in the statement's order. */
+export const PNL_SECTIONS = ['costOfGoodsSold', 'operating', 'other', 'incomeTax'] as const;
+export type PnlSection = (typeof PNL_SECTIONS)[number];
+export const PNL_SECTION_LABELS: Record<PnlSection, string> = {
+  costOfGoodsSold: 'Cost of goods sold',
+  operating: 'Operating expenses',
+  other: 'Other expenses',
+  incomeTax: 'Income tax expense',
+};
+
+/** A corporate expense category and the section it is in. */
+export interface PnlCategory {
+  category: string;
+  section: PnlSection;
+  /** Whether the section was chosen, rather than picked from the category's name. */
+  isChosen: boolean;
+  /** Corporate expenses in this category. */
+  expenseCount: number;
+}
+
+export interface PnlCategoryUpdate {
+  categories: string[];
+  /** Null goes back to the section picked from the name. */
+  section: PnlSection | null;
+}
+
 /** One printed row of the profit and loss statement. */
 export interface PnlRow {
-  /** `section`: a heading; `line`: a subcategory; `subtotal`: a section's total; `total`: a result, such as gross profit. */
+  /** `section`: a heading; `line`: an income source or expense category; `subtotal`: a section's total; `total`: a result, such as gross profit. */
   kind: 'section' | 'line' | 'subtotal' | 'total';
   label: string;
   /** Null for section headings. Expenses are positive; a net refund, or a loss, is negative. */
@@ -639,8 +668,7 @@ export interface ProfitAndLossReport {
   endDate: string;
   /** Whether the period includes today, so its figures are to date. */
   inProgress: boolean;
-  /** The month (1–12) the fiscal year ends in. */
-  fiscalYearEndMonth: number;
+  fiscalYearEnd: FiscalYearEnd;
   /** "For the fiscal year ended December 31, 2025". */
   heading: string;
   /** "Unaudited · Cash basis · Amounts in CAD". */
@@ -655,8 +683,10 @@ export interface ProfitAndLossReport {
 }
 
 export interface FiscalYearEnd {
-  /** 1–12; the fiscal year ends on this month's last day. */
+  /** 1–12. */
   month: number;
+  /** Null for the last day of the month. */
+  day: number | null;
 }
 
 export interface PaymentTotalRow {

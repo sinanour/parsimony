@@ -99,8 +99,8 @@ export async function profitAndLossPdf(report: ProfitAndLossReport, { locale, cu
   report.rows.forEach((row, i) => {
     const font = row.kind === 'line' ? regular : bold;
     const x = MARGIN + (row.kind === 'line' || row.kind === 'subtotal' ? 16 : 0);
-    // Cut to the limit on category names, for categories stored before there was one.
-    const lines = wrap(printable(row.label.slice(0, TEXT_LIMITS.category), font), font, RIGHT - AMOUNT_WIDTH - x);
+    // Cut to the longest limit on these texts, for those stored before there was one.
+    const lines = wrap(printable(row.label.slice(0, TEXT_LIMITS.description), font), font, RIGHT - AMOUNT_WIDTH - x);
     // A heading stays with its first line, and a total with the result under it.
     const next = report.rows[i + 1];
     const keep = row.kind === 'section' || (row.kind === 'subtotal' && next?.kind === 'total') ? 2 : 0;

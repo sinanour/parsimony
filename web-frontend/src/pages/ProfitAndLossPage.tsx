@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import Alert from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
@@ -10,7 +11,7 @@ import SegmentedControl from '@cloudscape-design/components/segmented-control';
 import Select from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table from '@cloudscape-design/components/table';
-import { MONTH_NAMES, PNL_PERIODS, UNCATEGORIZED, type PnlPeriod, type PnlRow } from '../../../shared/types';
+import { MONTH_DAYS, MONTH_NAMES, PNL_PERIODS, UNCATEGORIZED, type FiscalYearEnd, type PnlPeriod, type PnlRow } from '../../../shared/types';
 import { api } from '../api/client';
 import { EmptyState, RouterLink } from '../components/common';
 import { useApp } from '../context/AppContext';
@@ -46,29 +47,78 @@ function PeriodControl({ calendar, label, value, onChange }: { calendar: 'fiscal
   );
 }
 
+const LAST_DAY = { value: '', label: 'Last day' };
+
+const describeYearEnd = ({ month, day }: FiscalYearEnd) => (day === null ? `the last day of ${MONTH_NAMES[month - 1]}` : `${MONTH_NAMES[month - 1]} ${day}`);
+
+/** The month and day the fiscal year ends; saved with Apply, since it changes the report for every user. */
+function FiscalYearEndEditor({ value, onSave }: { value: FiscalYearEnd; onSave: (v: FiscalYearEnd) => Promise<void> }) {
+  const { canEdit } = useAuth();
+  const [draft, setDraft] = useState(value);
+  const [saving, setSaving] = useState(false);
+  // The last day by number isn't offered: "Last day" stands for it.
+  const lastDay = MONTH_DAYS[draft.month - 1];
+  const days = [LAST_DAY, ...Array.from({ length: lastDay - 1 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }))];
+  const dirty = draft.month !== value.month || draft.day !== value.day;
+
+  return (
+    <SpaceBetween direction="horizontal" size="xs" alignItems="end">
+      <FormField label="Fiscal year ends in">
+        <Select
+          selectedOption={MONTH_OPTIONS[draft.month - 1]}
+          options={MONTH_OPTIONS}
+          readOnly={!canEdit}
+          onChange={(e) => {
+            const month = Number(e.detail.selectedOption.value);
+            setDraft({ month, day: draft.day !== null && draft.day < MONTH_DAYS[month - 1] ? draft.day : null });
+          }}
+        />
+      </FormField>
+      <FormField label="On day">
+        <Select
+          selectedOption={days.find((d) => d.value === String(draft.day ?? '')) ?? null}
+          options={days}
+          readOnly={!canEdit}
+          onChange={(e) => setDraft({ ...draft, day: e.detail.selectedOption.value ? Number(e.detail.selectedOption.value) : null })}
+        />
+      </FormField>
+      {canEdit && (
+        <Button
+          disabled={!dirty}
+          loading={saving}
+          onClick={async () => {
+            setSaving(true);
+            await onSave(draft);
+            setSaving(false);
+          }}
+        >
+          Apply
+        </Button>
+      )}
+    </SpaceBetween>
+  );
+}
+
 export default function ProfitAndLossPage() {
   const { notify, notifyError } = useApp();
   const { canEdit } = useAuth();
   const [p, setP] = useUrlParams(DEFAULTS);
   const period = PNL_PERIODS.find((x) => x === p.period) ?? PNL_PERIODS[0];
   const report = useAsync(() => api.reports.profitAndLoss(period), [period]);
-  const [saving, setSaving] = useState(false);
+  const navigate = useNavigate();
   const [exporting, setExporting] = useState(false);
 
   const r = report.error ? undefined : report.data;
   const setPeriod = (next: PnlPeriod) => setP({ period: next });
   const range = r ? `&from=${r.startDate}&to=${r.endDate}` : '';
 
-  const saveFiscalYearEnd = async (month: number) => {
-    setSaving(true);
+  const saveFiscalYearEnd = async (end: FiscalYearEnd) => {
     try {
-      await api.reports.setFiscalYearEnd({ month });
-      notify('success', `The fiscal year now ends in ${MONTH_NAMES[month - 1]}.`, 'Fiscal year end updated');
+      await api.reports.setFiscalYearEnd(end);
+      notify('success', `The fiscal year now ends on ${describeYearEnd(end)}.`, 'Fiscal year end updated');
       report.reload();
     } catch (e) {
       notifyError(e, 'Could not save the fiscal year end');
-    } finally {
-      setSaving(false);
     }
   };
 
@@ -104,16 +154,14 @@ export default function ProfitAndLossPage() {
           <SpaceBetween size="m">
             <SpaceBetween direction="horizontal" size="l">
               <PeriodControl calendar="fiscal" label="Fiscal" value={period} onChange={setPeriod} />
-              <FormField label="Fiscal year ends at the end of">
-                <Select
-                  selectedOption={MONTH_OPTIONS.find((o) => o.value === String(report.data?.fiscalYearEndMonth)) ?? null}
-                  options={MONTH_OPTIONS}
-                  readOnly={!canEdit}
-                  disabled={saving || !report.data}
-                  placeholder="Month"
-                  onChange={(e) => void saveFiscalYearEnd(Number(e.detail.selectedOption.value))}
+              {/* Keyed by the saved value, so a change made elsewhere resets the fields. */}
+              {report.data && (
+                <FiscalYearEndEditor
+                  key={`${report.data.fiscalYearEnd.month}-${report.data.fiscalYearEnd.day}`}
+                  value={report.data.fiscalYearEnd}
+                  onSave={saveFiscalYearEnd}
                 />
-              </FormField>
+              )}
             </SpaceBetween>
             <PeriodControl calendar="calendar" label="Calendar" value={period} onChange={setPeriod} />
           </SpaceBetween>
@@ -151,7 +199,7 @@ export default function ProfitAndLossPage() {
           loadingText="Loading the statement"
           items={r?.hasTransactions ? r.rows : []}
           header={
-            <Header variant="h2" description={r?.basis}>
+            <Header variant="h2" description={r?.basis} actions={canEdit && <Button onClick={() => navigate('/pnl-sections')}>Edit sections</Button>}>
               {r?.heading ?? 'Statement'}
             </Header>
           }

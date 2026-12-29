@@ -7,13 +7,16 @@ import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { Db } from '../src/db';
 import { migrate } from '../src/migrations';
 import { localToday } from '../src/routes/common';
-import { fiscalYearEnd, profitAndLoss, resolvePeriod, sectionOf, setFiscalYearEnd, statementRows } from '../src/services/profit-and-loss';
+import { automaticSection, fiscalYearEnd, pnlCategories, profitAndLoss, resolvePeriod, setFiscalYearEnd, setPnlSection, statementRows } from '../src/services/profit-and-loss';
 import { amountFormatter, printable, profitAndLossPdf } from '../src/services/profit-and-loss-pdf';
 import { extractPdfPages } from '../src/services/statements/pdf-text';
-import { PNL_PERIODS, type PnlPeriod, type PnlRow, type ProfitAndLossReport } from '../../shared/types';
+import { MONTH_DAYS, PNL_PERIODS, type PnlPeriod, type PnlRow, type ProfitAndLossReport } from '../../shared/types';
 import { ADMIN, startApp, type TestApp } from './helpers';
 
 const brief = (rows: PnlRow[]) => rows.map((r) => (r.amount === null ? r.label : `${r.label}: ${r.amount}`));
+/** Expense lines in their automatic sections. */
+const placed = (lines: { label: string; amount: number }[]) => lines.map((l) => ({ ...l, section: automaticSection(l.label) }));
+const linesOf = (rows: PnlRow[]) => brief(rows.filter((r) => r.kind === 'line'));
 const amountOf = (rows: PnlRow[], label: string) => rows.find((r) => r.label === label && r.amount !== null)?.amount;
 
 /** The text of each page, one string per page, lines top to bottom. */
@@ -23,8 +26,8 @@ async function pdfText(pdf: Uint8Array): Promise<string[]> {
 }
 
 describe('periods', () => {
-  const at = (period: PnlPeriod, today: string, month: number) => {
-    const p = resolvePeriod(period, today, month);
+  const at = (period: PnlPeriod, today: string, month: number, day: number | null = null) => {
+    const p = resolvePeriod(period, today, { month, day });
     return `${p.startDate} ${p.endDate}${p.inProgress ? ' *' : ''}`;
   };
 
@@ -62,6 +65,28 @@ describe('periods', () => {
     assert.equal(at('last-fiscal-year', '2028-02-29', 2), '2026-03-01 2027-02-28');
   });
 
+  test('a fiscal year can end on any day, and its quarters on that day of the month', () => {
+    const uk = (p: PnlPeriod, today: string) => at(p, today, 4, 5);
+    assert.equal(uk('current-fiscal-year', '2026-04-05'), '2025-04-06 2026-04-05 *');
+    assert.equal(uk('current-fiscal-year', '2026-04-06'), '2026-04-06 2027-04-05 *');
+    assert.equal(uk('last-fiscal-year', '2026-04-06'), '2025-04-06 2026-04-05');
+    assert.equal(uk('current-fiscal-quarter', '2026-07-05'), '2026-04-06 2026-07-05 *');
+    assert.equal(uk('current-fiscal-quarter', '2026-07-06'), '2026-07-06 2026-10-05 *');
+    assert.equal(uk('last-fiscal-quarter', '2026-01-03'), '2025-07-06 2025-10-05');
+    assert.equal(uk('current-calendar-quarter', '2026-04-05'), '2026-04-01 2026-06-30 *');
+  });
+
+  test('quarters end on the last day of months that are too short', () => {
+    assert.equal(at('current-fiscal-quarter', '2026-02-10', 8, 30), '2025-12-01 2026-02-28 *');
+    assert.equal(at('current-fiscal-quarter', '2026-03-01', 8, 30), '2026-03-01 2026-05-30 *');
+    assert.equal(at('current-fiscal-quarter', '2028-02-29', 8, 30), '2027-12-01 2028-02-29 *');
+  });
+
+  test('28 February is a day, not the end of the month', () => {
+    assert.equal(at('current-fiscal-year', '2028-02-28', 2, 28), '2027-03-01 2028-02-28 *');
+    assert.equal(at('current-fiscal-year', '2028-02-29', 2, 28), '2028-02-29 2029-02-28 *');
+  });
+
   test('a December year end matches the calendar', () => {
     for (const today of ['2026-01-01', '2026-06-30', '2026-12-31']) {
       for (const p of PNL_PERIODS.filter((x) => x.includes('fiscal'))) {
@@ -72,15 +97,17 @@ describe('periods', () => {
 
   test('for every year end and month, the periods hold today and follow one another', () => {
     const next = (iso: string) => new Date(Date.parse(iso) + 86_400_000).toISOString().slice(0, 10);
-    for (let end = 1; end <= 12; end++) {
-      for (let month = 1; month <= 12; month++) {
-        const today = `2026-${String(month).padStart(2, '0')}-15`;
+    const days = Array.from({ length: 366 }, (_, i) => new Date(Date.UTC(2028, 0, 1 + i)).toISOString().slice(0, 10));
+    const ends = MONTH_DAYS.flatMap((n, i) => [null, 1, 15, n - 1].map((day) => ({ month: i + 1, day })));
+    for (const end of ends) {
+      for (const today of days) {
         for (const unit of ['fiscal-year', 'fiscal-quarter', 'calendar-year', 'calendar-quarter']) {
           const current = resolvePeriod(`current-${unit}` as PnlPeriod, today, end);
           const last = resolvePeriod(`last-${unit}` as PnlPeriod, today, end);
-          assert.ok(current.startDate <= today && today <= current.endDate, `${unit} ${today} end ${end}`);
-          assert.equal(next(last.endDate), current.startDate, `${unit} ${today} end ${end}`);
-          if (unit === 'fiscal-year') assert.equal(Number(current.endDate.slice(5, 7)), end);
+          assert.ok(current.startDate <= today && today <= current.endDate, `${unit} ${today} end ${JSON.stringify(end)}`);
+          assert.equal(next(last.endDate), current.startDate, `${unit} ${today} end ${JSON.stringify(end)}`);
+          if (unit === 'fiscal-year') assert.equal(Number(current.endDate.slice(5, 7)), end.month);
+          if (unit === 'fiscal-year' && end.day) assert.equal(Number(current.endDate.slice(8)), end.day);
         }
       }
     }
@@ -88,14 +115,14 @@ describe('periods', () => {
 });
 
 describe('sections', () => {
-  test('categories go to their section by name', () => {
+  test('without a choice, categories go to a section by name', () => {
     const cases: Record<string, string[]> = {
       costOfGoodsSold: ['Cost of Goods Sold', 'COGS - Materials', 'cost of sales', 'Cost of services: hosting'],
       other: ['Interest', 'Interest Expense', 'Bank interest', 'Credit-card interest charges', 'Non-operating losses'],
       incomeTax: ['Income Tax', 'income taxes', 'Federal income tax', 'Corporate Tax', 'Corporation tax payment', 'Corporate income tax instalments'],
       operating: ['Office Supplies', 'Uncategorized', 'Property Tax', 'Payroll Tax', 'Sales tax', 'Income tax preparation', 'Interesting books', 'Cogswell Rent', 'Huquq', '3rd Party', 'Cost'],
     };
-    for (const [section, names] of Object.entries(cases)) for (const n of names) assert.equal(sectionOf(n), section, n);
+    for (const [section, names] of Object.entries(cases)) for (const n of names) assert.equal(automaticSection(n), section, n);
   });
 });
 
@@ -103,13 +130,13 @@ describe('statement layout', () => {
   test('a full multi-step statement', () => {
     const rows = statementRows(
       [{ label: 'Deposits', amount: 1000 }],
-      [
+      placed([
         { label: 'Rent', amount: 200 },
         { label: 'COGS', amount: 300 },
         { label: 'Income tax', amount: 40 },
         { label: 'Interest', amount: 25.5 },
         { label: 'Uncategorized', amount: 10 },
-      ],
+      ]),
     );
     assert.deepEqual(brief(rows), [
       'Revenue',
@@ -150,16 +177,16 @@ describe('statement layout', () => {
   test('negative results are losses', () => {
     const rows = statementRows(
       [{ label: 'Deposits', amount: 100 }],
-      [
+      placed([
         { label: 'COGS', amount: 150 },
         { label: 'Income tax', amount: 5 },
-      ],
+      ]),
     );
     assert.deepEqual(brief(rows.filter((r) => r.kind === 'total')), ['Gross loss: -50', 'Operating loss: -50', 'Loss before income taxes: -50', 'Net loss: -55']);
   });
 
   test('totals add up to the cent', () => {
-    const rows = statementRows([{ label: 'Deposits', amount: 0.3 }], [0.1, 0.2, 1.005].map((amount, i) => ({ label: `C${i}`, amount })));
+    const rows = statementRows([{ label: 'Deposits', amount: 0.3 }], placed([0.1, 0.2, 1.005].map((amount, i) => ({ label: `C${i}`, amount }))));
     assert.equal(amountOf(rows, 'Total operating expenses'), 1.3);
     assert.equal(amountOf(rows, 'Net loss'), -1);
   });
@@ -175,8 +202,8 @@ describe('figures', () => {
     db.run('INSERT INTO account (name, is_corporate, is_credit_card) VALUES (?, ?, ?)', ['A', isCorporate, isCard]).lastInsertRowid;
   const expense = (date: string, amount: number, category: string | null, acct = corp, exemption: number | null = null) =>
     db.run('INSERT INTO expense (transaction_date, category, exemption, description, amount, account_idx) VALUES (?, ?, ?, ?, ?, ?)', [date, category, exemption, 'x', amount, acct]);
-  const deposit = (date: string, amount: number, income: number, reviewed: boolean, acct = corp) =>
-    db.run('INSERT INTO deposit (transaction_date, description, amount, income_amount, reviewed, account_idx) VALUES (?, ?, ?, ?, ?, ?)', [date, 'x', amount, income, reviewed, acct]);
+  const deposit = (date: string, amount: number, income: number, reviewed: boolean, acct = corp, description: string | null = 'Client') =>
+    db.run('INSERT INTO deposit (transaction_date, description, amount, income_amount, reviewed, account_idx) VALUES (?, ?, ?, ?, ?, ?)', [date, description, amount, income, reviewed, acct]);
   const report = (period: PnlPeriod = 'current-fiscal-year', today = '2026-06-15') => profitAndLoss(db, period, today, 'CAD');
 
   before(() => {
@@ -194,7 +221,8 @@ describe('figures', () => {
   beforeEach(() => {
     db.run('DELETE FROM expense');
     db.run('DELETE FROM deposit');
-    setFiscalYearEnd(db, 12);
+    db.run('DELETE FROM pnl_category_section');
+    setFiscalYearEnd(db, { month: 12, day: null });
   });
 
   test('sums by subcategory over all business accounts, largest first, without personal ones', () => {
@@ -207,7 +235,7 @@ describe('figures', () => {
     expense('2026-02-05', 9999, 'Office', personal);
     assert.deepEqual(brief(report().rows), [
       'Revenue',
-      'Deposits: 1500.25',
+      'Client: 1500.25',
       'Total revenue: 1500.25',
       'Operating expenses',
       'Office: 80.3',
@@ -223,8 +251,74 @@ describe('figures', () => {
     deposit('2026-02-01', 700, 0, true);
     assert.equal(report().hasTransactions, false);
     deposit('2026-02-01', 100, 60, true);
-    assert.equal(amountOf(report().rows, 'Deposits'), 60);
+    assert.equal(amountOf(report().rows, 'Client'), 60);
     assert.equal(report().hasTransactions, true);
+  });
+
+  test('revenue is split by deposit description, largest first, with unreviewed deposits together at the end', () => {
+    deposit('2026-02-01', 100, 100, true, corp, 'Acme');
+    deposit('2026-02-02', 50, 50, true, card, ' Acme ');
+    deposit('2026-02-03', 400, 300, true, corp, 'Globex');
+    deposit('2026-02-04', 7, 7, true, corp, null);
+    deposit('2026-02-05', 3, 3, true, corp, '  ');
+    deposit('2026-02-06', 900, 0, true, corp, 'From savings');
+    deposit('2026-02-07', 5000, 0, false, corp, 'Acme');
+    deposit('2026-02-08', 1000, 0, false, corp, 'Unknown');
+    assert.deepEqual(linesOf(report().rows), ['Globex: 300', 'Acme: 150', 'No description: 10', 'Unreviewed deposits: 6000']);
+    assert.equal(amountOf(report().rows, 'Total revenue'), 6460);
+  });
+
+  test('a chosen section overrides the name, and can go back to automatic', () => {
+    deposit('2026-02-01', 1000, 1000, true);
+    expense('2026-02-01', 100, 'Contractors');
+    expense('2026-02-01', 30, 'Interest');
+    expense('2026-02-01', 5, ' Contractors ', card);
+    const inSection = (title: string) => {
+      const { rows } = report();
+      const i = rows.findIndex((r) => r.kind === 'section' && r.label === title);
+      return i < 0 ? [] : brief(rows.slice(i + 1, rows.findIndex((r, n) => n > i && r.kind === 'subtotal')));
+    };
+    assert.deepEqual(inSection('Operating expenses'), ['Contractors: 105']);
+    assert.deepEqual(inSection('Other expenses'), ['Interest: 30']);
+
+    setPnlSection(db, { categories: ['Contractors'], section: 'costOfGoodsSold' });
+    setPnlSection(db, { categories: ['Interest'], section: 'operating' });
+    assert.deepEqual(inSection('Cost of goods sold'), ['Contractors: 105']);
+    assert.deepEqual(inSection('Operating expenses'), ['Interest: 30']);
+    assert.deepEqual(inSection('Other expenses'), []);
+    assert.equal(amountOf(report().rows, 'Gross profit'), 895);
+    assert.equal(amountOf(report().rows, 'Net income'), 865);
+
+    setPnlSection(db, { categories: ['Contractors', 'Interest'], section: null });
+    assert.deepEqual(inSection('Operating expenses'), ['Contractors: 105']);
+    assert.deepEqual(inSection('Other expenses'), ['Interest: 30']);
+  });
+
+  test('the category list has corporate categories only, and keeps choices that are no longer used', () => {
+    expense('2026-02-01', 1, 'Rent');
+    expense('2020-02-01', 1, 'Rent ', card);
+    expense('2026-02-01', 1, 'Interest');
+    expense('2026-02-01', 1, 'Transfer');
+    expense('2026-02-01', 1, null);
+    expense('2026-02-01', 1, 'Groceries', personal);
+    expense('2026-02-01', 1, 'Rent', personal);
+    assert.deepEqual(pnlCategories(db), [
+      { category: 'Interest', section: 'other', isChosen: false, expenseCount: 1 },
+      { category: 'Rent', section: 'operating', isChosen: false, expenseCount: 2 },
+    ]);
+    setPnlSection(db, { categories: ['Rent'], section: 'operating' });
+    db.run('DELETE FROM expense');
+    assert.deepEqual(pnlCategories(db), [{ category: 'Rent', section: 'operating', isChosen: true, expenseCount: 0 }]);
+  });
+
+  test('only listed categories can be moved, all or none', () => {
+    expense('2026-02-01', 1, 'Rent');
+    expense('2026-02-01', 1, 'Transfer');
+    expense('2026-02-01', 1, 'Groceries', personal);
+    for (const other of ['Groceries', 'Transfer', '', 'Nope']) {
+      assert.throws(() => setPnlSection(db, { categories: ['Rent', other], section: 'other' }), /No corporate expense/);
+    }
+    assert.equal(pnlCategories(db)[0].isChosen, false);
   });
 
   test('exemptions do not reduce expenses, and refunds do', () => {
@@ -245,14 +339,14 @@ describe('figures', () => {
     expense('2026-02-02', 50, null);
     expense('2026-02-03', 20, '');
     const r = report();
-    assert.deepEqual(brief(r.rows.filter((x) => x.kind === 'line')), ['Deposits: 100', 'Deposits (unreviewed): 900', 'Travel: 5', 'Uncategorized: 70']);
+    assert.deepEqual(brief(r.rows.filter((x) => x.kind === 'line')), ['Client: 100', 'Unreviewed deposits: 900', 'Travel: 5', 'Uncategorized: 70']);
     assert.deepEqual(r.unreviewedDeposits, { count: 1, total: 900 });
     assert.deepEqual(r.uncategorizedExpenses, { count: 2, total: 70 });
     assert.equal(amountOf(r.rows, 'Net income'), 925);
   });
 
   test('both ends of the period are included, and nothing outside it', () => {
-    setFiscalYearEnd(db, 3);
+    setFiscalYearEnd(db, { month: 3, day: 31 });
     expense('2026-03-31', 1, 'Before');
     expense('2026-04-01', 2, 'First day');
     expense('2027-03-31', 4, 'Last day');
@@ -278,10 +372,12 @@ describe('figures', () => {
   });
 
   test('the heading says which period, and whether it is over', () => {
-    setFiscalYearEnd(db, 9);
+    setFiscalYearEnd(db, { month: 9, day: null });
     assert.equal(report('current-fiscal-year').heading, 'For the fiscal year ending September 30, 2026 (in progress)');
     assert.equal(report('last-fiscal-year').heading, 'For the fiscal year ended September 30, 2025');
     assert.equal(report('last-calendar-quarter').heading, 'For the calendar quarter ended March 31, 2026');
+    setFiscalYearEnd(db, { month: 4, day: 5 });
+    assert.equal(report('last-fiscal-year').heading, 'For the fiscal year ended April 5, 2026');
     assert.equal(report().basis, 'Unaudited · Cash basis · Amounts in CAD');
   });
 
@@ -289,13 +385,12 @@ describe('figures', () => {
     const file = path.join(dir, 'reopen.sqlite');
     let d = new Db(file);
     migrate(d);
-    assert.equal(fiscalYearEnd(d), 12);
-    setFiscalYearEnd(d, 4);
+    assert.deepEqual(fiscalYearEnd(d), { month: 12, day: null });
+    setFiscalYearEnd(d, { month: 4, day: 5 });
     d.close();
     d = new Db(file);
     assert.deepEqual(migrate(d), []);
-    assert.equal(fiscalYearEnd(d), 4);
-    assert.throws(() => setFiscalYearEnd(d, 13));
+    assert.deepEqual(fiscalYearEnd(d), { month: 4, day: 5 });
     assert.throws(() => d.run('INSERT INTO fiscal_year (fiscal_year_idx, end_month) VALUES (2, 6)'));
     d.close();
   });
@@ -307,7 +402,7 @@ describe('PDF', () => {
     startDate: '2025-01-01',
     endDate: '2025-12-31',
     inProgress: false,
-    fiscalYearEndMonth: 12,
+    fiscalYearEnd: { month: 12, day: null },
     heading: 'For the fiscal year ended December 31, 2025',
     basis: 'Unaudited · Cash basis · Amounts in CAD',
     rows,
@@ -318,7 +413,7 @@ describe('PDF', () => {
   const CAD = { locale: 'en-CA', currency: 'CAD' };
 
   test('prints the heading and every row, with negatives in parentheses', async () => {
-    const rows = statementRows([{ label: 'Deposits', amount: 1234.5 }], [{ label: 'Rent', amount: 2000 }, { label: 'Travel', amount: -5 }]);
+    const rows = statementRows([{ label: 'Deposits', amount: 1234.5 }], placed([{ label: 'Rent', amount: 2000 }, { label: 'Travel', amount: -5 }]));
     const [page, ...more] = await pdfText(await profitAndLossPdf(make(rows), CAD));
     assert.equal(more.length, 0);
     for (const s of ['Profit and Loss Statement', 'For the fiscal year ended December 31, 2025', 'Cash basis', 'Page 1 of 1', '1,234.50', '2,000.00', '(5.00)', '(760.50)', 'Net loss']) {
@@ -329,7 +424,7 @@ describe('PDF', () => {
 
   test('a long statement continues on more pages, each with the heading and its number', async () => {
     const lines = Array.from({ length: 130 }, (_, i) => ({ label: `Category ${String(i).padStart(3, '0')}`, amount: i + 1 }));
-    const pages = await pdfText(await profitAndLossPdf(make(statementRows([], lines)), CAD));
+    const pages = await pdfText(await profitAndLossPdf(make(statementRows([], placed(lines))), CAD));
     assert.ok(pages.length > 2);
     pages.forEach((p, i) => {
       assert.ok(p.includes('For the fiscal year ended December 31, 2025'));
@@ -341,7 +436,7 @@ describe('PDF', () => {
 
   test('long and unprintable labels, empty statements and odd settings still make a PDF', async () => {
     const lines = ['W'.repeat(100), 'word '.repeat(19).trim(), 'x'.repeat(5000), "Huqúqu'lláh", 'Büro şirket', '办公室', '😀'].map((label) => ({ label, amount: 1 }));
-    const text = (await pdfText(await profitAndLossPdf(make(statementRows([], lines)), CAD))).join('');
+    const text = (await pdfText(await profitAndLossPdf(make(statementRows([], placed(lines))), CAD))).join('');
     for (const s of ["Huqúqu'lláh", 'Büro sirket', '???']) assert.ok(text.includes(s), s);
     assert.ok((await profitAndLossPdf(make(statementRows([], [])), { locale: 'nonsense!', currency: 'XX' })).length > 0);
   });
@@ -399,18 +494,52 @@ describe('API', () => {
 
   test('the fiscal year end is validated, saved, audited and used', async () => {
     const put = (body: unknown, token = admin) => t.api('PUT', '/api/reports/fiscal-year-end', body, { token });
-    for (const month of [0, 13, 1.5, '6', null]) assert.equal((await put({ month })).status, 400, String(month));
-    assert.equal((await put({ month: 6 }, reader)).status, 403);
-    assert.equal((await t.api('GET', URL, undefined, { token: admin })).data.fiscalYearEndMonth, 12);
+    for (const month of [0, 13, 1.5, '6', null]) assert.equal((await put({ month, day: null })).status, 400, String(month));
+    for (const [month, day] of [[6, 0], [6, 31], [2, 30], [1, 32], [6, 1.5], [6, '5'], [6, undefined]]) {
+      assert.equal((await put({ month, day })).status, 400, `${month}-${day}`);
+    }
+    assert.equal((await put({ month: 6, day: null }, reader)).status, 403);
+    assert.deepEqual((await t.api('GET', URL, undefined, { token: admin })).data.fiscalYearEnd, { month: 12, day: null });
+    // The last day of a month by number means the same as "last day".
+    for (const [month, day] of [[1, 31], [2, 29], [6, 30]]) assert.deepEqual((await put({ month, day })).data, { month, day: null });
+    assert.deepEqual((await put({ month: 2, day: 28 })).data, { month: 2, day: 28 });
 
-    const res = await put({ month: 6 });
+    const res = await put({ month: 6, day: 15 });
     assert.equal(res.status, 200);
-    assert.deepEqual(res.data, { month: 6 });
+    assert.deepEqual(res.data, { month: 6, day: 15 });
     const { data } = await t.api('GET', URL, undefined, { token: reader });
-    assert.equal(data.fiscalYearEndMonth, 6);
-    assert.match(data.endDate, /-06-30$/);
+    assert.deepEqual(data.fiscalYearEnd, { month: 6, day: 15 });
+    assert.match(data.endDate, /-06-15$/);
     const audit = await t.api('GET', '/api/audit?pageSize=20', undefined, { token: admin });
     assert.ok(audit.data.items.some((x: any) => x.path === '/api/reports/fiscal-year-end' && x.method === 'PUT' && x.status === 200));
+  });
+
+  test('P&L sections: editors change them, everyone gets the result, and personal data is untouched', async () => {
+    const SECTIONS = '/api/reports/pnl-sections';
+    const put = (body: unknown, token = admin) => t.api('PUT', SECTIONS, body, { token });
+    const personalData = async () =>
+      JSON.stringify([
+        (await t.api('GET', '/api/reports/spending?scope=personal', undefined, { token: admin })).data,
+        (await t.api('GET', '/api/reports/huquq', undefined, { token: admin })).data,
+        (await t.api('GET', '/api/expenses?pageSize=500', undefined, { token: admin })).data,
+      ]);
+    const before = await personalData();
+    const category = 'Office Supplies';
+    assert.equal((await t.api('GET', SECTIONS)).status, 401);
+    assert.equal((await put({ categories: [category], section: 'other' }, reader)).status, 403);
+    for (const body of [{ categories: [], section: 'other' }, { categories: [category], section: 'revenue' }, { categories: [category] }, { categories: ['Groceries'], section: 'other' }]) {
+      assert.equal((await put(body)).status, 400, JSON.stringify(body));
+    }
+    const res = await put({ categories: [category], section: 'costOfGoodsSold' });
+    assert.equal(res.status, 200);
+    const mine = res.data.find((c: any) => c.category === category);
+    assert.equal(mine.section, 'costOfGoodsSold');
+    assert.equal(mine.isChosen, true);
+    const { data } = await t.api('GET', `${URL}?period=current-calendar-year`, undefined, { token: reader });
+    const labels = data.rows.map((r: PnlRow) => r.label);
+    assert.equal(labels[labels.indexOf('Cost of goods sold') + 1], category);
+    assert.equal(await personalData(), before);
+    assert.equal((await put({ categories: [category], section: null })).data.find((c: any) => c.category === category).section, 'operating');
   });
 
   test('exports the period as a PDF download', async () => {
@@ -433,5 +562,18 @@ describe('API', () => {
     assert.ok(json.includes('8642097'));
     assert.ok((await text(reader)).includes('8,642,097.00'));
     assert.ok((await text(admin)).includes('Card 4505123456789012'));
+  });
+});
+
+describe('upgrading from migration 011', () => {
+  test('a year end chosen as a month stays the last day of that month', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'parsimony-pnl-up-'));
+    const db = new Db(path.join(dir, 'db.sqlite'));
+    migrate(db);
+    db.raw.exec("DROP TABLE pnl_category_section; ALTER TABLE fiscal_year DROP COLUMN end_day; UPDATE fiscal_year SET end_month = 6; DELETE FROM schema_migrations WHERE id = '012_pnl_sections'");
+    assert.deepEqual(migrate(db), ['012_pnl_sections']);
+    assert.deepEqual(fiscalYearEnd(db), { month: 6, day: null });
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 });

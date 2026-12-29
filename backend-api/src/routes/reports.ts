@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import type { Db, Param } from '../db';
 import { badRequest, Reply } from '../http';
-import { INCOME_NO_DESCRIPTION, INCOME_UNREVIEWED, PNL_PERIODS, PERIOD_TOTALS_MAX_PERIODS, TEXT_LIMITS } from '../../../shared/types';
+import { INCOME_NO_DESCRIPTION, INCOME_UNREVIEWED, PNL_PERIODS, PNL_SECTIONS, PERIOD_TOTALS_MAX_PERIODS, TEXT_LIMITS } from '../../../shared/types';
 import type { CorporateReport, CorporateRow, CoverageRow, DashboardData, DateRange, FiscalYearEnd, HuquqReport, Meta, PaymentTotalRow, PeriodGrouping, PeriodTotalsReport } from '../../../shared/types';
 import { upcomingPayments } from './payments';
-import { profitAndLoss, setFiscalYearEnd } from '../services/profit-and-loss';
+import { pnlCategories, profitAndLoss, setFiscalYearEnd, setPnlSection } from '../services/profit-and-loss';
 import { profitAndLossPdf } from '../services/profit-and-loss-pdf';
 import { redactForRole, visibleSql } from '../redact';
 import { isoDate, localToday, queryObject, scopeClause, scopeSchema, type RouteModule } from './common';
@@ -299,9 +299,15 @@ export const reportRoutes: RouteModule = (r, { db, config }) => {
   });
 
   r.put('/api/reports/fiscal-year-end', ({ body }): FiscalYearEnd => {
-    const { month } = z.object({ month: z.number().int().min(1).max(12) }).parse(body);
-    setFiscalYearEnd(db, month);
-    return { month };
+    const end = z.object({ month: z.number().int().min(1).max(12), day: z.number().int().min(1).max(31).nullable() }).parse(body);
+    return setFiscalYearEnd(db, end);
+  });
+
+  r.get('/api/reports/pnl-sections', () => pnlCategories(db));
+
+  r.put('/api/reports/pnl-sections', ({ body }) => {
+    const update = z.object({ categories: z.array(z.string()).min(1).max(1000), section: z.enum(PNL_SECTIONS).nullable() }).parse(body);
+    return setPnlSection(db, update);
   });
 
   // Same grouping as vw_payment_totals, restricted by the paying account's scope.
