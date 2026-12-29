@@ -51,6 +51,7 @@ Why these choices:
 | `services/rules.ts` | The rule engine (§2.5). |
 | `services/importer.ts` | Runs the parser, picks the account, flags duplicates, commits. |
 | `services/backup.ts` | `VACUUM INTO` snapshots with pruning. |
+| `services/profit-and-loss.ts`, `services/profit-and-loss-pdf.ts` | The profit and loss statement and its PDF (§2.8). |
 | `services/demo-data.ts` | The fictional dataset used by tests and `npm run demo-data`. |
 | `cli/users.ts` | `list`, `create`, `reset-password` and `set-role` from a shell. |
 | `services/statements/` | Statement parsing (§2.6): `formats.ts` (the `statement_format` table, validation, matching), `parsers.ts` (card and bank row parsers), `csv.ts`, `pdf-text.ts` (positioned text lines and the cell grid), `pdf-engine.ts` (the generic PDF engine), `pdf-layouts.ts` (the `pdf_layout` table and its validation), `pdf-analyzer.ts` (infers a layout from sample PDFs), `python-compat.ts`, `legacy-date-format.ts` (the former Python-style date formats, for migration 010 and API hints). Date formats themselves are in `shared/date-format.ts`, and a PDF layout's amount number formats in `shared/number-format.ts`, both shared with the web app. |
@@ -401,11 +402,31 @@ per record type for the whole statement (the distinct keys are passed as a JSON 
   and `pdf_layout.updated_at` are kept, unreadable JSON is skipped, and formats without `%` count as converted,
   so a re-run changes nothing. Each conversion, and each format left alone, is written to the audit log
   (`migration.date_formats`), and formats left alone are also printed as a warning at start-up.
+* `011_fiscal_year.sql` — `fiscal_year`, a single row holding the month the business fiscal year ends in
+  (December to begin with).
 
 New migrations are new files; applied files are never edited. Rolling back a deployment doesn't undo
 migrations, so migrations must stay additive: older code must keep working on the newer schema. The one
 exception is 010: code from before it would read the converted formats as literal text and find no dates.
 To roll back past it, restore the backup the server takes before applying migrations (`BACKUP_DIR`).
+
+### 2.8 Profit and loss
+
+`GET /api/reports/profit-and-loss?period=…` (SPEC G5) returns the finished statement, not raw totals.
+`services/profit-and-loss.ts` resolves the period from the server's date and the fiscal-year-end month,
+sums deposits and expenses by subcategory, sorts the expenses into sections by name, and lays the result out
+as a flat list of rows (`section`, `line`, `subtotal`, `total`), each with its label and amount. The
+Cloudscape table and the PDF both render that list, so they can't disagree, and the layout is tested in one
+place. Lines are rounded to the cent first and totals are summed in cents from the rounded lines, so the
+statement always adds up as printed.
+
+With `format=pdf` the same rows go to `services/profit-and-loss-pdf.ts`, which draws them with `pdf-lib`.
+That library is plain JavaScript with the standard fonts' metrics built in, so it also works bundled in the
+standalone binary, and the PDF needs no browser. The standard fonts are limited to WinAnsi, hence the text
+substitutions in G5e. As with the CSV, the handler redacts the statement before drawing it, because
+the router can't redact a finished PDF. The page downloads it as a Blob, like the CSV (§3).
+
+`PUT /api/reports/fiscal-year-end` (`{ month }`, editors) changes the setting.
 
 ## 3. Web frontend
 
@@ -420,7 +441,7 @@ To roll back past it, restore the backup the server takes before applying migrat
 * **Role-aware UI**: `useAuth().canEdit` hides create/edit/delete buttons, bulk actions, selection
   checkboxes, inline editing (`editableColumns()`), the import page and report-period editors from
   read-only users. Rule previews and dry runs stay available.
-* Pages: Dashboard, Payments, Payees, Expenses, Deposits, Rules, Import, four reports, Accounts,
+* Pages: Dashboard, Payments, Payees, Expenses, Deposits, Rules, Import, five reports, Accounts,
   Profile, Users, Audit log.
 
 ## 4. Deployment

@@ -65,6 +65,7 @@ is a separate package because only operators need it.
 | Categorization rule | `expense_categorization_rule` | `description_filter` is a SQL LIKE pattern, wrapped in `%…%` unless it already contains `%`/`_`. Optional inclusive `minimum_amount`/`maximum_amount`. Sets `category` + `exemption`, scoped to personal or business accounts. Rules apply in ascending index order, and the first match wins. |
 | Huqúqu'lláh period | `huquq_date_range` | Single row. Drives `vw_huquq_*` and `vw_expense_summary_for_date_range` (19% of income less exemptions). |
 | Business (corporate) period | `corporate_date_range` | Single row. Drives `vw_corporate_transactions_for_date_range` (accountant export). |
+| Fiscal year end | `fiscal_year` | Single row: `end_month` (1–12). The business fiscal year ends on the last day of that month; 12 (December) until changed. Drives the fiscal periods of the profit and loss report (G5). |
 | User | `app_user` | Email (unique, case-insensitive), display name, password hash, role, revocation instant (`revoked_at_ms`, plus legacy `tokens_invalid_before` in seconds), timestamps. User ids are never reused after a deletion. |
 | Session | `user_session` | One row per signed-in browser: hashed refresh token (plus a bounded history of rotated-away hashes, for reuse detection), the random key its access tokens carry, creation instant (ms), expiry, last use, IP and user agent. |
 | Audit entry | `audit_log` | Who did what and when: auth events, user administration and every data-changing API call. |
@@ -175,6 +176,25 @@ A PDF layout is **metadata, not code**: everything needed to read one family of 
 * G2 — Business: edit the date range; table of business transactions with CSV download for the accountant.
 * G3 — Payment totals by year and payee, filterable by year and by scope with a *Personal / Corporate / All* segmented control (default *All*), as on the transaction lists. Scope follows the paying account's `is_corporate` flag.
 * G4 — Statement coverage per account.
+* G5 — **Profit and loss.** *Reports → Profit and loss* (`/reports/profit-and-loss`): an income statement of the transactions on business accounts for one period, on screen as a Cloudscape table and as a PDF download. Every role can view and export it.
+* G5a — **Periods.** Eight periods, each one click away, in two segmented controls (which become dropdowns on phones, as Cloudscape does): *Fiscal* and *Calendar*, each with *Current year*, *Last year*, *Current quarter* and *Last quarter*. The report opens on the current fiscal year. The chosen period is kept in the URL.
+  * Fiscal years run for twelve months up to the last day of the fiscal-year-end month. Fiscal quarters are the four three-month blocks of the fiscal year. Calendar years and quarters start on 1 January, whatever the fiscal year.
+  * *Current* is the period holding today (the server's date), up to and including its last day. The whole period is reported, and its heading says it is still in progress. *Last* is the period before it, so it is always complete.
+* G5b — **Fiscal year end.** Editors and administrators choose the month the fiscal year ends in on the report page. It is stored in the database and shared by all users. Read-only users see it but can't change it. It doesn't affect the business export's own date range (G2).
+* G5c — **What is counted.** The same transactions as the business export (G2), less its transfers, and labelled with its subcategories:
+  * *Revenue*: the income amount of reviewed deposits, labelled *Deposits* (the subcategory of every deposit). The part of a deposit that isn't income (all of it, for a transfer) is left out. Unreviewed deposits count in full, since any of it could be income (as in D3f), on a line of their own, *Deposits (unreviewed)*.
+  * *Expenses*: the full amount of every expense, by category, except those categorized *Transfer*. Refunds (negative expenses) reduce their category. Expenses with no category are the line *Uncategorized*. An exemption doesn't reduce an expense, since it is a tax matter and not a cost.
+  * When the period has unreviewed deposits or uncategorized expenses, the page warns that the result may change, with their amounts and links to the transactions.
+* G5d — **Layout.** A multi-step income statement, following US GAAP presentation: revenue, cost of goods sold, *gross profit*, operating expenses, *operating income*, other expenses, *income before income taxes*, income tax expense, *net income*. Each section lists its subcategories, largest first (*Uncategorized* and *Deposits (unreviewed)* last), and ends in its total. Revenue, operating expenses, operating income and net income are always shown; the other sections and their subtotals are shown only when they have lines. Subtotals that are negative are named as losses (*Net loss*), and negative amounts are in parentheses.
+  * Categories are free text, so an expense's section comes from its category's name, ignoring case and punctuation. Anything not listed here is an operating expense:
+
+    | Section | Category names |
+    |---|---|
+    | Cost of goods sold | Names that start with *COGS* or *Cost of goods*, *sales*, *revenue* or *services* |
+    | Other expenses | *Interest*, optionally after *bank*, *credit card*, *loan* or *mortgage*, and before *expense*, *charge(s)*, *paid* or *payment(s)*; names that start with *Non-operating* |
+    | Income tax expense | *Income tax(es)*, *Corporate tax(es)* or *Corporation tax(es)*, optionally after *federal*, *provincial*, *state* or *corporate*, and before *expense*, *instalment(s)* or *payment(s)* |
+  * The heading names the statement and the period it covers (*For the fiscal year ended December 31, 2025*), and states that it is unaudited, on the cash basis (transactions count when they reach the bank, so there are no accruals or depreciation), and in which currency.
+* G5e — **PDF.** *Export to PDF* downloads the statement for the period shown: US Letter, the same heading, lines and amounts as the table, single rules above totals and a double rule below net income. A long statement continues on further pages, each with the heading and page number. For read-only users it is masked like every export (A3). It uses the standard PDF fonts, which cover Western European text: other accented letters lose their accents, and characters from other scripts print as `?`.
 
 ## 6. Functional requirements — users, authentication and authorization
 
