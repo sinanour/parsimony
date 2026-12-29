@@ -404,6 +404,8 @@ per record type for the whole statement (the distinct keys are passed as a JSON 
   (`migration.date_formats`), and formats left alone are also printed as a warning at start-up.
 * `011_fiscal_year.sql` — `fiscal_year`, a single row holding the month the business fiscal year ends in
   (December to begin with).
+* `012_pnl_sections.sql` — `fiscal_year.end_day` (null: the last day of the month, as before), and
+  `pnl_category_section`, the section chosen for a corporate expense category.
 
 New migrations are new files; applied files are never edited. Rolling back a deployment doesn't undo
 migrations, so migrations must stay additive: older code must keep working on the newer schema. The one
@@ -413,8 +415,8 @@ To roll back past it, restore the backup the server takes before applying migrat
 ### 2.8 Profit and loss
 
 `GET /api/reports/profit-and-loss?period=…` (SPEC G5) returns the finished statement, not raw totals.
-`services/profit-and-loss.ts` resolves the period from the server's date and the fiscal-year-end month,
-sums deposits and expenses by subcategory, sorts the expenses into sections by name, and lays the result out
+`services/profit-and-loss.ts` resolves the period from the server's date and the fiscal year end,
+sums deposits by description and expenses by category, puts each category in its section, and lays the result out
 as a flat list of rows (`section`, `line`, `subtotal`, `total`), each with its label and amount. The
 Cloudscape table and the PDF both render that list, so they can't disagree, and the layout is tested in one
 place. Lines are rounded to the cent first and totals are summed in cents from the rounded lines, so the
@@ -426,7 +428,14 @@ standalone binary, and the PDF needs no browser. The standard fonts are limited 
 substitutions in G5e. As with the CSV, the handler redacts the statement before drawing it, because
 the router can't redact a finished PDF. The page downloads it as a Blob, like the CSV (§3).
 
-`PUT /api/reports/fiscal-year-end` (`{ month }`, editors) changes the setting.
+`PUT /api/reports/fiscal-year-end` (`{ month, day }`, editors) changes the fiscal year end. A `day` of `null`
+means the month's last day, and the last day by number (30 June, 29 February) is stored as `null`, so that
+quarters then end with their months too.
+
+`GET /api/reports/pnl-sections` lists the corporate expense categories with their sections, and
+`PUT` (`{ categories, section }`, editors) moves some of them; a `section` of `null` deletes the choice, which
+makes them automatic again. Only listed categories are accepted. Choices are keyed by the trimmed category
+name in a table that only this report reads, so personal expenses can't be affected.
 
 ## 3. Web frontend
 
@@ -441,7 +450,7 @@ the router can't redact a finished PDF. The page downloads it as a Blob, like th
 * **Role-aware UI**: `useAuth().canEdit` hides create/edit/delete buttons, bulk actions, selection
   checkboxes, inline editing (`editableColumns()`), the import page and report-period editors from
   read-only users. Rule previews and dry runs stay available.
-* Pages: Dashboard, Payments, Payees, Expenses, Deposits, Rules, Import, five reports, Accounts,
+* Pages: Dashboard, Payments, Payees, Expenses, Deposits, Rules, Import, five reports, Accounts, P&L sections,
   Profile, Users, Audit log.
 
 ## 4. Deployment
