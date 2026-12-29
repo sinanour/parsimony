@@ -1,11 +1,13 @@
 // Locale and currency come from the server's configuration (LOCALE / CURRENCY).
 let locale = 'en-CA';
 let currency = new Intl.NumberFormat(locale, { style: 'currency', currency: 'CAD' });
+let accounting = new Intl.NumberFormat(locale, { style: 'currency', currency: 'CAD', currencySign: 'accounting' });
 let percent = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 2 });
 
 export function configureFormatting(newLocale: string, currencyCode: string): void {
   try {
     currency = new Intl.NumberFormat(newLocale, { style: 'currency', currency: currencyCode });
+    accounting = new Intl.NumberFormat(newLocale, { style: 'currency', currency: currencyCode, currencySign: 'accounting' });
     percent = new Intl.NumberFormat(newLocale, { style: 'percent', maximumFractionDigits: 2 });
     locale = newLocale;
   } catch {
@@ -14,6 +16,9 @@ export function configureFormatting(newLocale: string, currencyCode: string): vo
 }
 
 export const formatMoney = (n: number | null | undefined): string => (n === null || n === undefined ? '—' : currency.format(n));
+
+/** Money as financial statements show it: negative amounts in parentheses, where the locale does that. */
+export const formatAccounting = (n: number): string => accounting.format(n);
 
 /** Exemption ≤ 1 is a fraction of the amount; > 1 is a fixed dollar amount (see vw_expense). */
 export function formatExemption(e: number | null | undefined): string {

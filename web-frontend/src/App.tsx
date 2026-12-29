@@ -32,6 +32,7 @@ import PdfLayoutEditorPage from './pages/PdfLayoutEditorPage';
 import PdfLayoutsPage from './pages/PdfLayoutsPage';
 import HuquqReportPage from './pages/HuquqReportPage';
 import CorporateReportPage from './pages/CorporateReportPage';
+import ProfitAndLossPage from './pages/ProfitAndLossPage';
 import PaymentTotalsPage from './pages/PaymentTotalsPage';
 import CoveragePage from './pages/CoveragePage';
 import NotFoundPage from './pages/NotFoundPage';
@@ -71,6 +72,7 @@ const NAV_ITEMS: SideNavigationProps.Item[] = [
   ]),
   section('Reports', [
     link("Huqúqu'lláh", '/reports/huquq', 'heart'),
+    link('Profit and loss', '/reports/profit-and-loss', 'file'),
     link('Payment totals', '/reports/payment-totals', 'bar-chart'),
     link('Statement coverage', '/reports/coverage', 'check'),
   ]),
@@ -95,6 +97,7 @@ const TITLES: Record<string, string> = {
   '/pdf-layouts': 'PDF layouts',
   '/reports/huquq': "Huqúqu'lláh",
   '/reports/corporate': 'Corporate export',
+  '/reports/profit-and-loss': 'Profit and loss',
   '/reports/payment-totals': 'Payment totals',
   '/reports/coverage': 'Statement coverage',
   '/accounts': 'Accounts',
@@ -311,6 +314,7 @@ function SignedInShell({ dark, setDark }: ShellProps) {
             {canEdit && <Route path="/pdf-layouts/:id" element={<PdfLayoutEditorPage />} />}
             <Route path="/reports/huquq" element={<HuquqReportPage />} />
             <Route path="/reports/corporate" element={<CorporateReportPage />} />
+            <Route path="/reports/profit-and-loss" element={<ProfitAndLossPage />} />
             <Route path="/reports/payment-totals" element={<PaymentTotalsPage />} />
             <Route path="/reports/coverage" element={<CoveragePage />} />
             <Route path="/accounts" element={<AccountsPage />} />

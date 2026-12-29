@@ -608,6 +608,57 @@ export interface CorporateReport {
   rows: CorporateRow[];
 }
 
+/** The periods the profit and loss report covers (SPEC G5a); the first is the default. */
+export const PNL_PERIODS = [
+  'current-fiscal-year',
+  'last-fiscal-year',
+  'current-calendar-year',
+  'last-calendar-year',
+  'current-fiscal-quarter',
+  'last-fiscal-quarter',
+  'current-calendar-quarter',
+  'last-calendar-quarter',
+] as const;
+export type PnlPeriod = (typeof PNL_PERIODS)[number];
+
+export const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** One printed row of the profit and loss statement. */
+export interface PnlRow {
+  /** `section`: a heading; `line`: a subcategory; `subtotal`: a section's total; `total`: a result, such as gross profit. */
+  kind: 'section' | 'line' | 'subtotal' | 'total';
+  label: string;
+  /** Null for section headings. Expenses are positive; a net refund, or a loss, is negative. */
+  amount: number | null;
+}
+
+export interface ProfitAndLossReport {
+  period: PnlPeriod;
+  /** Both ends inclusive. */
+  startDate: string;
+  endDate: string;
+  /** Whether the period includes today, so its figures are to date. */
+  inProgress: boolean;
+  /** The month (1–12) the fiscal year ends in. */
+  fiscalYearEndMonth: number;
+  /** "For the fiscal year ended December 31, 2025". */
+  heading: string;
+  /** "Unaudited · Cash basis · Amounts in CAD". */
+  basis: string;
+  /** The statement, top to bottom. */
+  rows: PnlRow[];
+  /** Whether the period has any transactions to report. */
+  hasTransactions: boolean;
+  /** Transactions still to be classified, which are part of the figures. */
+  unreviewedDeposits: { count: number; total: number };
+  uncategorizedExpenses: { count: number; total: number };
+}
+
+export interface FiscalYearEnd {
+  /** 1–12; the fiscal year ends on this month's last day. */
+  month: number;
+}
+
 export interface PaymentTotalRow {
   year: string;
   recipient: string;

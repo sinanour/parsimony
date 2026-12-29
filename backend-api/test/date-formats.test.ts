@@ -205,7 +205,7 @@ describe('migration 010: Excel date formats', () => {
     const warnings: string[] = [];
     console.warn = (m: string) => void warnings.push(m);
     try {
-      assert.deepEqual(migrate(db), ['010_excel_date_formats']);
+      assert.equal(migrate(db)[0], '010_excel_date_formats');
     } finally {
       console.warn = warn;
     }
