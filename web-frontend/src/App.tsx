@@ -32,6 +32,8 @@ import PdfLayoutEditorPage from './pages/PdfLayoutEditorPage';
 import PdfLayoutsPage from './pages/PdfLayoutsPage';
 import HuquqReportPage from './pages/HuquqReportPage';
 import CorporateReportPage from './pages/CorporateReportPage';
+import PnlSectionsPage from './pages/PnlSectionsPage';
+import ProfitAndLossPage from './pages/ProfitAndLossPage';
 import PaymentTotalsPage from './pages/PaymentTotalsPage';
 import CoveragePage from './pages/CoveragePage';
 import NotFoundPage from './pages/NotFoundPage';
@@ -56,7 +58,7 @@ function section(text: string, links: SideNavigationProps.Link[]): SideNavigatio
 /** Links only shown to administrators. */
 const ADMIN_ONLY = ['/admin/users', '/admin/audit'];
 /** Links hidden from users who can't change data. */
-const EDIT_ONLY = ['/import', '/statement-formats', '/pdf-layouts'];
+const EDIT_ONLY = ['/import', '/statement-formats', '/pdf-layouts', '/pnl-sections'];
 
 const NAV_ITEMS: SideNavigationProps.Item[] = [
   link('Dashboard', '/', 'grid-view'),
@@ -71,6 +73,7 @@ const NAV_ITEMS: SideNavigationProps.Item[] = [
   ]),
   section('Reports', [
     link("Huqúqu'lláh", '/reports/huquq', 'heart'),
+    link('Profit and loss', '/reports/profit-and-loss', 'file'),
     link('Payment totals', '/reports/payment-totals', 'bar-chart'),
     link('Statement coverage', '/reports/coverage', 'check'),
   ]),
@@ -79,6 +82,7 @@ const NAV_ITEMS: SideNavigationProps.Item[] = [
     link('Accounts', '/accounts', 'folder'),
     link('Statement formats', '/statement-formats', 'settings'),
     link('PDF Layouts', '/pdf-layouts', 'file'),
+    link('P&L sections', '/pnl-sections', 'view-horizontal'),
     link('Users', '/admin/users', 'group'),
     link('Audit log', '/admin/audit', 'history'),
   ]),
@@ -93,8 +97,10 @@ const TITLES: Record<string, string> = {
   '/import': 'Import statements',
   '/statement-formats': 'Statement formats',
   '/pdf-layouts': 'PDF layouts',
+  '/pnl-sections': 'P&L sections',
   '/reports/huquq': "Huqúqu'lláh",
   '/reports/corporate': 'Corporate export',
+  '/reports/profit-and-loss': 'Profit and loss',
   '/reports/payment-totals': 'Payment totals',
   '/reports/coverage': 'Statement coverage',
   '/accounts': 'Accounts',
@@ -111,6 +117,7 @@ const CONTENT_TYPE: Record<string, 'table' | 'default' | 'dashboard'> = {
   '/rules': 'table',
   '/statement-formats': 'table',
   '/pdf-layouts': 'table',
+  '/pnl-sections': 'table',
   '/accounts': 'table',
   '/admin/users': 'table',
   '/admin/audit': 'table',
@@ -307,10 +314,12 @@ function SignedInShell({ dark, setDark }: ShellProps) {
             <Route path="/import" element={<ImportPage />} />
             <Route path="/statement-formats" element={<StatementFormatsPage />} />
             <Route path="/pdf-layouts" element={<PdfLayoutsPage />} />
+            {canEdit && <Route path="/pnl-sections" element={<PnlSectionsPage />} />}
             {canEdit && <Route path="/pdf-layouts/new" element={<PdfLayoutEditorPage />} />}
             {canEdit && <Route path="/pdf-layouts/:id" element={<PdfLayoutEditorPage />} />}
             <Route path="/reports/huquq" element={<HuquqReportPage />} />
             <Route path="/reports/corporate" element={<CorporateReportPage />} />
+            <Route path="/reports/profit-and-loss" element={<ProfitAndLossPage />} />
             <Route path="/reports/payment-totals" element={<PaymentTotalsPage />} />
             <Route path="/reports/coverage" element={<CoveragePage />} />
             <Route path="/accounts" element={<AccountsPage />} />

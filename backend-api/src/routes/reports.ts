@@ -1,9 +1,11 @@
 import { z } from 'zod';
 import type { Db, Param } from '../db';
 import { badRequest, Reply } from '../http';
-import { INCOME_NO_DESCRIPTION, INCOME_UNREVIEWED, PERIOD_TOTALS_MAX_PERIODS, TEXT_LIMITS } from '../../../shared/types';
-import type { CorporateReport, CorporateRow, CoverageRow, DashboardData, DateRange, HuquqReport, Meta, PaymentTotalRow, PeriodGrouping, PeriodTotalsReport } from '../../../shared/types';
+import { INCOME_NO_DESCRIPTION, INCOME_UNREVIEWED, PNL_PERIODS, PNL_SECTIONS, PERIOD_TOTALS_MAX_PERIODS, TEXT_LIMITS } from '../../../shared/types';
+import type { CorporateReport, CorporateRow, CoverageRow, DashboardData, DateRange, FiscalYearEnd, HuquqReport, Meta, PaymentTotalRow, PeriodGrouping, PeriodTotalsReport } from '../../../shared/types';
 import { upcomingPayments } from './payments';
+import { pnlCategories, profitAndLoss, setFiscalYearEnd, setPnlSection } from '../services/profit-and-loss';
+import { profitAndLossPdf } from '../services/profit-and-loss-pdf';
 import { redactForRole, visibleSql } from '../redact';
 import { isoDate, localToday, queryObject, scopeClause, scopeSchema, type RouteModule } from './common';
 
@@ -124,7 +126,7 @@ function csvCell(v: unknown): string {
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-export const reportRoutes: RouteModule = (r, { db }) => {
+export const reportRoutes: RouteModule = (r, { db, config }) => {
   r.get('/api/meta', ({ user }): Meta => {
     // Every user loads this on sign-in. Categories longer than the stored limit can only be legacy rows
     // written before the limit existed; leaving them out keeps one oversized value from bloating it.
@@ -278,6 +280,35 @@ export const reportRoutes: RouteModule = (r, { db }) => {
   });
 
   r.put('/api/reports/corporate/range', ({ body }) => setRange(db, 'corporate_date_range', body));
+
+  r.get('/api/reports/profit-and-loss', async ({ query, user }) => {
+    const q = z.object({ period: z.enum(PNL_PERIODS).default(PNL_PERIODS[0]), format: z.enum(['json', 'pdf']).default('json') }).parse(queryObject(query));
+    const report = profitAndLoss(db, q.period, localToday(), config.currency);
+    if (q.format === 'json') return report;
+    // The router can't redact a finished PDF, so its text is redacted first.
+    const pdf = await profitAndLossPdf(redactForRole(report, user), config);
+    return new Reply(
+      pdf,
+      {
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': `attachment; filename="profit-and-loss-${report.startDate}-to-${report.endDate}.pdf"`,
+      },
+      200,
+      true,
+    );
+  });
+
+  r.put('/api/reports/fiscal-year-end', ({ body }): FiscalYearEnd => {
+    const end = z.object({ month: z.number().int().min(1).max(12), day: z.number().int().min(1).max(31).nullable() }).parse(body);
+    return setFiscalYearEnd(db, end);
+  });
+
+  r.get('/api/reports/pnl-sections', () => pnlCategories(db));
+
+  r.put('/api/reports/pnl-sections', ({ body }) => {
+    const update = z.object({ categories: z.array(z.string()).min(1).max(1000), section: z.enum(PNL_SECTIONS).nullable() }).parse(body);
+    return setPnlSection(db, update);
+  });
 
   // Same grouping as vw_payment_totals, restricted by the paying account's scope.
   r.get('/api/reports/payment-totals', ({ query }): PaymentTotalRow[] => {
