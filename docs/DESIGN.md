@@ -402,10 +402,9 @@ per record type for the whole statement (the distinct keys are passed as a JSON 
   and `pdf_layout.updated_at` are kept, unreadable JSON is skipped, and formats without `%` count as converted,
   so a re-run changes nothing. Each conversion, and each format left alone, is written to the audit log
   (`migration.date_formats`), and formats left alone are also printed as a warning at start-up.
-* `011_fiscal_year.sql` — `fiscal_year`, a single row holding the month the business fiscal year ends in
-  (December to begin with).
-* `012_pnl_sections.sql` — `fiscal_year.end_day` (null: the last day of the month, as before), and
-  `pnl_category_section`, the section chosen for a corporate expense category.
+* `011_profit_and_loss.sql` — `fiscal_year`, a single row holding the month and day the business fiscal year
+  ends (a null day is the month's last; December to begin with), and `pnl_category_section`, the section chosen
+  for a corporate expense category.
 
 New migrations are new files; applied files are never edited. Rolling back a deployment doesn't undo
 migrations, so migrations must stay additive: older code must keep working on the newer schema. The one

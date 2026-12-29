@@ -564,16 +564,3 @@ describe('API', () => {
     assert.ok((await text(admin)).includes('Card 4505123456789012'));
   });
 });
-
-describe('upgrading from migration 011', () => {
-  test('a year end chosen as a month stays the last day of that month', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'parsimony-pnl-up-'));
-    const db = new Db(path.join(dir, 'db.sqlite'));
-    migrate(db);
-    db.raw.exec("DROP TABLE pnl_category_section; ALTER TABLE fiscal_year DROP COLUMN end_day; UPDATE fiscal_year SET end_month = 6; DELETE FROM schema_migrations WHERE id = '012_pnl_sections'");
-    assert.deepEqual(migrate(db), ['012_pnl_sections']);
-    assert.deepEqual(fiscalYearEnd(db), { month: 6, day: null });
-    db.close();
-    fs.rmSync(dir, { recursive: true, force: true });
-  });
-});

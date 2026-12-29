@@ -7,7 +7,6 @@ import Container from '@cloudscape-design/components/container';
 import ContentLayout from '@cloudscape-design/components/content-layout';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
-import SegmentedControl from '@cloudscape-design/components/segmented-control';
 import Select from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table from '@cloudscape-design/components/table';
@@ -22,30 +21,19 @@ import { formatAccounting, formatMoney, pluralize } from '../utils/format';
 
 const DEFAULTS = { period: PNL_PERIODS[0] as string };
 
-const periodOptions = (calendar: 'fiscal' | 'calendar'): { id: PnlPeriod; text: string }[] => [
-  { id: `current-${calendar}-year`, text: 'Current year' },
-  { id: `last-${calendar}-year`, text: 'Last year' },
-  { id: `current-${calendar}-quarter`, text: 'Current quarter' },
-  { id: `last-${calendar}-quarter`, text: 'Last quarter' },
-];
+const PERIOD_LABELS: Record<PnlPeriod, string> = {
+  'current-fiscal-year': 'Current fiscal year',
+  'last-fiscal-year': 'Last fiscal year',
+  'current-calendar-year': 'Current calendar year',
+  'last-calendar-year': 'Last calendar year',
+  'current-fiscal-quarter': 'Current fiscal quarter',
+  'last-fiscal-quarter': 'Last fiscal quarter',
+  'current-calendar-quarter': 'Current calendar quarter',
+  'last-calendar-quarter': 'Last calendar quarter',
+};
+const PERIOD_OPTIONS = PNL_PERIODS.map((value) => ({ value, label: PERIOD_LABELS[value] }));
 
 const MONTH_OPTIONS = MONTH_NAMES.map((label, i) => ({ value: String(i + 1), label }));
-
-/** One half of the period choice; nothing is selected in it while the period is in the other half. */
-function PeriodControl({ calendar, label, value, onChange }: { calendar: 'fiscal' | 'calendar'; label: string; value: PnlPeriod; onChange: (p: PnlPeriod) => void }) {
-  const options = periodOptions(calendar);
-  return (
-    <SpaceBetween size="xxs">
-      <Box variant="awsui-key-label">{label}</Box>
-      <SegmentedControl
-        label={label}
-        selectedId={options.some((o) => o.id === value) ? value : null}
-        options={options}
-        onChange={(e) => onChange(e.detail.selectedId as PnlPeriod)}
-      />
-    </SpaceBetween>
-  );
-}
 
 const LAST_DAY = { value: '', label: 'Last day' };
 
@@ -109,7 +97,6 @@ export default function ProfitAndLossPage() {
   const [exporting, setExporting] = useState(false);
 
   const r = report.error ? undefined : report.data;
-  const setPeriod = (next: PnlPeriod) => setP({ period: next });
   const range = r ? `&from=${r.startDate}&to=${r.endDate}` : '';
 
   const saveFiscalYearEnd = async (end: FiscalYearEnd) => {
@@ -150,20 +137,23 @@ export default function ProfitAndLossPage() {
       }
     >
       <SpaceBetween size="l">
-        <Container header={<Header variant="h2">Period</Header>}>
-          <SpaceBetween size="m">
-            <SpaceBetween direction="horizontal" size="l">
-              <PeriodControl calendar="fiscal" label="Fiscal" value={period} onChange={setPeriod} />
-              {/* Keyed by the saved value, so a change made elsewhere resets the fields. */}
-              {report.data && (
-                <FiscalYearEndEditor
-                  key={`${report.data.fiscalYearEnd.month}-${report.data.fiscalYearEnd.day}`}
-                  value={report.data.fiscalYearEnd}
-                  onSave={saveFiscalYearEnd}
-                />
-              )}
-            </SpaceBetween>
-            <PeriodControl calendar="calendar" label="Calendar" value={period} onChange={setPeriod} />
+        <Container>
+          <SpaceBetween direction="horizontal" size="l" alignItems="end">
+            <FormField label="Period">
+              <Select
+                selectedOption={{ value: period, label: PERIOD_LABELS[period] }}
+                options={PERIOD_OPTIONS}
+                onChange={(e) => setP({ period: e.detail.selectedOption.value })}
+              />
+            </FormField>
+            {/* Keyed by the saved value, so a change made elsewhere resets the fields. */}
+            {report.data && (
+              <FiscalYearEndEditor
+                key={`${report.data.fiscalYearEnd.month}-${report.data.fiscalYearEnd.day}`}
+                value={report.data.fiscalYearEnd}
+                onSave={saveFiscalYearEnd}
+              />
+            )}
           </SpaceBetween>
         </Container>
 
