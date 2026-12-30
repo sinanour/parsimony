@@ -78,9 +78,14 @@ export function resolveRange(range: PnlRange, today: string, fiscalEnd: FiscalYe
   return { startDate, endDate, inProgress: startDate <= today && today <= endDate };
 }
 
+/** `2026-12-31` → `December 31, 2026`. The statement's text is English, whatever the locale. */
+const longDate = (iso: string) => `${MONTH_NAMES[Number(iso.slice(5, 7)) - 1]} ${Number(iso.slice(8))}, ${iso.slice(0, 4)}`;
+
 function heading(range: PnlRange, { startDate, endDate, inProgress }: ResolvedPeriod): string {
   const covered =
-    typeof range === 'string' ? `fiscal ${range.split('-')[2]} ${inProgress ? 'ending' : 'ended'} ${endDate}` : `period from ${startDate} to ${endDate}`;
+    typeof range === 'string'
+      ? `fiscal ${range.split('-')[2]} ${inProgress ? 'ending' : 'ended'} ${longDate(endDate)}`
+      : `period from ${longDate(startDate)} to ${longDate(endDate)}`;
   return `For the ${covered}${inProgress ? ' (in progress)' : ''}`;
 }
 

@@ -397,14 +397,14 @@ describe('figures', () => {
 
   test('the heading says which period, and whether it is over', () => {
     setFiscalYearEnd(db, { month: 9, day: null });
-    assert.equal(report('current-fiscal-year').heading, 'For the fiscal year ending 2026-09-30 (in progress)');
-    assert.equal(report('last-fiscal-year').heading, 'For the fiscal year ended 2025-09-30');
-    assert.equal(report('current-fiscal-quarter').heading, 'For the fiscal quarter ending 2026-06-30 (in progress)');
-    assert.equal(report('last-fiscal-quarter').heading, 'For the fiscal quarter ended 2026-03-31');
-    assert.equal(report({ startDate: '2026-02-01', endDate: '2026-03-15' }).heading, 'For the period from 2026-02-01 to 2026-03-15');
-    assert.equal(report({ startDate: '2026-02-01', endDate: '2026-06-15' }).heading, 'For the period from 2026-02-01 to 2026-06-15 (in progress)');
+    assert.equal(report('current-fiscal-year').heading, 'For the fiscal year ending September 30, 2026 (in progress)');
+    assert.equal(report('last-fiscal-year').heading, 'For the fiscal year ended September 30, 2025');
+    assert.equal(report('current-fiscal-quarter').heading, 'For the fiscal quarter ending June 30, 2026 (in progress)');
+    assert.equal(report('last-fiscal-quarter').heading, 'For the fiscal quarter ended March 31, 2026');
+    assert.equal(report({ startDate: '2026-02-01', endDate: '2026-03-15' }).heading, 'For the period from February 1, 2026 to March 15, 2026');
+    assert.equal(report({ startDate: '2026-02-01', endDate: '2026-06-15' }).heading, 'For the period from February 1, 2026 to June 15, 2026 (in progress)');
     setFiscalYearEnd(db, { month: 4, day: 5 });
-    assert.equal(report('last-fiscal-year').heading, 'For the fiscal year ended 2026-04-05');
+    assert.equal(report('last-fiscal-year').heading, 'For the fiscal year ended April 5, 2026');
     assert.equal(report().basis, 'Unaudited · Cash basis · Amounts in CAD');
   });
 
@@ -430,7 +430,7 @@ describe('PDF', () => {
     endDate: '2025-12-31',
     inProgress: false,
     fiscalYearEnd: { month: 12, day: null },
-    heading: 'For the fiscal year ended 2025-12-31',
+    heading: 'For the fiscal year ended December 31, 2025',
     basis: 'Unaudited · Cash basis · Amounts in CAD',
     rows,
     hasTransactions: true,
@@ -443,7 +443,7 @@ describe('PDF', () => {
     const rows = statementRows([{ label: 'Deposits', amount: 1234.5 }], placed([{ label: 'Rent', amount: 2000 }, { label: 'Travel', amount: -5 }]));
     const [page, ...more] = await pdfText(await profitAndLossPdf(make(rows), CAD));
     assert.equal(more.length, 0);
-    for (const s of ['Profit and Loss Statement', 'For the fiscal year ended 2025-12-31', 'Cash basis', 'Page 1 of 1', '1,234.50', '2,000.00', '(5.00)', '(760.50)', 'Net loss']) {
+    for (const s of ['Profit and Loss Statement', 'For the fiscal year ended December 31, 2025', 'Cash basis', 'Page 1 of 1', '1,234.50', '2,000.00', '(5.00)', '(760.50)', 'Net loss']) {
       assert.ok(page.includes(s), s);
     }
     for (const r of rows) assert.ok(page.includes(r.label), r.label);
@@ -454,7 +454,7 @@ describe('PDF', () => {
     const pages = await pdfText(await profitAndLossPdf(make(statementRows([], placed(lines))), CAD));
     assert.ok(pages.length > 2);
     pages.forEach((p, i) => {
-      assert.ok(p.includes('For the fiscal year ended 2025-12-31'));
+      assert.ok(p.includes('For the fiscal year ended December 31, 2025'));
       assert.ok(p.includes(`Page ${i + 1} of ${pages.length}`));
     });
     for (const l of lines) assert.equal(pages.filter((p) => p.includes(l.label)).length, 1, l.label);
@@ -595,6 +595,7 @@ describe('API', () => {
   });
 
   test('exports the period as a PDF download', async () => {
+    assert.equal((await t.api('PUT', '/api/reports/fiscal-year-end', { month: 6, day: 15 }, { token: admin })).status, 200);
     const res = await pdf(admin, '&period=last-fiscal-year');
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('content-type'), 'application/pdf');
@@ -602,14 +603,14 @@ describe('API', () => {
     assert.equal(res.headers.get('content-disposition'), `attachment; filename="profit-and-loss-${data.startDate}-to-${data.endDate}.pdf"`);
     const body = new Uint8Array(await res.arrayBuffer());
     assert.equal(Buffer.from(body.subarray(0, 5)).toString(), '%PDF-');
-    assert.ok((await pdfText(body))[0].includes(`For the fiscal year ended ${data.endDate}`));
+    assert.ok((await pdfText(body))[0].includes(`For the fiscal year ended June 15, ${data.endDate.slice(0, 4)}`));
   });
 
   test('exports a date range as a PDF download', async () => {
     const res = await pdf(admin, '&startDate=2025-02-01&endDate=2025-03-15');
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('content-disposition'), 'attachment; filename="profit-and-loss-2025-02-01-to-2025-03-15.pdf"');
-    assert.ok((await pdfText(new Uint8Array(await res.arrayBuffer())))[0].includes('For the period from 2025-02-01 to 2025-03-15'));
+    assert.ok((await pdfText(new Uint8Array(await res.arrayBuffer())))[0].includes('For the period from February 1, 2025 to March 15, 2025'));
     assert.equal((await pdf(admin, '&startDate=2025-02-01')).status, 400);
   });
 

@@ -671,7 +671,7 @@ export interface ProfitAndLossReport {
   /** Whether the period includes today, so its figures are to date. */
   inProgress: boolean;
   fiscalYearEnd: FiscalYearEnd;
-  /** "For the fiscal year ended 2025-12-31", or "For the period from 2025-02-01 to 2025-03-15". */
+  /** "For the fiscal year ended December 31, 2025", or "For the period from February 1, 2025 to March 15, 2025". */
   heading: string;
   /** "Unaudited · Cash basis · Amounts in CAD". */
   basis: string;
