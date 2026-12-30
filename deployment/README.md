@@ -253,6 +253,21 @@ Settings go in `[env]` in `fly.toml`; secrets (SMTP and S3 keys) go in with `fly
 A setting removed in setup isn't unset on Fly; remove it with `fly secrets unset NAME --app <app>`.
 Fly snapshots volumes daily. Off-site backups are still worth setting up.
 
+#### Deploying from GitHub
+
+[`.github/workflows/fly.yml`](../.github/workflows/fly.yml) tests `main` and deploys it to an app that already
+exists. It only runs by hand: *Actions → Deploy to Fly.io → Run workflow*. To set it up:
+
+1. Create a token that can manage this app and nothing else:
+   `fly tokens create deploy --app <app> --name github-actions --expiry 8760h` (a year).
+2. In the GitHub repository, under *Settings → Secrets and variables → Actions*, save the whole token as the
+   secret `FLY_API_TOKEN`, and the app's name as the variable `FLY_APP`.
+
+The settings stored as Fly secrets are kept, and take precedence over `[env]` in `fly.toml`. The rest of
+`fly.toml`, the machine's size included, is applied as committed. The workflow stops before deploying unless the
+app has exactly one volume named `parsimony_data`, so it can't start on an empty database. Anyone who can
+push to the repository can use the token. To revoke it: `fly tokens list --app <app>`, then `fly tokens revoke <id>`.
+
 ### Docker Compose with Caddy
 
 For a VPS, home server or NAS that has a domain name pointing at it, with ports 80 and 443 reachable.
