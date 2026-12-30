@@ -286,6 +286,8 @@ screen the settings come first and the sample below them. Every part of the layo
 * **Page grid**: column boundaries in points (separately for odd and even pages if the margins
   alternate), the row band height, and characters to strip (such as `,` and `$`).
 * **Statement period**: the text before the dates, the word between them, and their date format.
+  If statements show only the date they end on (`Statement date: January 14, 2026`), choose *Only the end
+  date* and enter the text before it; transactions are then dated in the 11 months up to that date.
   Date formats use Microsoft Excel's date codes (`yyyy-mm-dd`, `mmm d, yyyy`, `dd/mm/yy`); the ⓘ button
   next to every date format field explains them, and the field shows the dates a format reads as you type.
   This is needed when transaction dates have no year.

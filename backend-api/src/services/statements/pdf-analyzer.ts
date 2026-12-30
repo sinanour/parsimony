@@ -60,6 +60,22 @@ const DATE_FORMATS = [
 /** Period dates always carry a year (on the end date at least). */
 const PERIOD_FORMATS = DATE_FORMATS.filter(hasYear);
 const PERIOD_SEPARATORS = ['to', 'through', 'thru', '-', '–'];
+/** What introduces the end date on statements that print no start date, most explicit first. */
+const END_DATE_LABELS = [
+  'Statement period ending',
+  'Statement period ended',
+  'Statement end date',
+  'Period end date',
+  'Period ending',
+  'Period ended',
+  'Statement ending',
+  'Statement ended',
+  'Statement closing date',
+  'Closing date',
+  'Statement date',
+];
+/** Before one of those labels: another statement's date ("Next statement date"). */
+const OTHER_STATEMENT = /\b(?:next|previous|prior|last)\s*$/i;
 
 const AMOUNT = /^(?:[-+] ?)?\d+\.\d{2}-?$|^\(\d+\.\d{2}\)$/;
 const isAmount = (s: string) => AMOUNT.test(s);
@@ -403,8 +419,8 @@ function findPeriod(rows: VRow[]): PdfPeriodSpec | null {
               .join(sep)
               .replace(/\s+/g, ' '),
           );
-          const p = m && readPeriod(spec, m[1], m[2]);
-          if (p) {
+          const p = m && readPeriod(spec, m);
+          if (p?.start) {
             const days = (Date.parse(isoDate(p.end)) - Date.parse(isoDate(p.start))) / 86_400_000;
             if (days > 0 && days < 400) found.add(r.sample);
             break;
@@ -412,6 +428,43 @@ function findPeriod(rows: VRow[]): PdfPeriodSpec | null {
         }
       }
       if (found.size > (best?.hits ?? 0)) best = { spec, hits: found.size };
+    }
+  }
+  return best?.spec ?? null;
+}
+
+/**
+ * The end date alone, next to a label ("Statement date: January 14, 2026"), for statements without a date range.
+ * As the engine does, it takes the first match in each sample: a label that first turns up for another statement
+ * doesn't count there.
+ */
+function findEndDate(rows: VRow[], dayFirst: boolean): PdfPeriodSpec | null {
+  const compact = (s: string) => s.toLowerCase().replace(/\s+/g, '');
+  const texts = rows.map((r) => {
+    const text = r.tokens.map((t) => t.text).join(' ').replace(/\s+/g, ' ');
+    return { sample: r.sample, text, compact: compact(text) };
+  });
+  // A numeric date can read both ways ("02/03/2026"): prefer the order the transactions use.
+  const formats = dayFirst ? [...PERIOD_FORMATS].sort((a, b) => Number(b.startsWith('dd')) - Number(a.startsWith('dd'))) : PERIOD_FORMATS;
+  let best: { spec: PdfPeriodSpec; hits: number } | null = null;
+  for (const label of END_DATE_LABELS) {
+    // Only the few rows with the label are worth trying every format on.
+    const labelled = texts.filter((t) => t.compact.includes(compact(label)));
+    for (const prefix of [label, `${label}:`]) {
+      for (const dateFormat of formats) {
+        const spec: PdfPeriodSpec = { prefix, separator: null, dateFormat };
+        const re = periodPattern(spec);
+        const seen = new Set<number>();
+        let hits = 0;
+        for (const { sample, text } of labelled) {
+          if (seen.has(sample)) continue;
+          const m = re.exec(text);
+          if (!m || !readPeriod(spec, m)) continue;
+          seen.add(sample);
+          if (!OTHER_STATEMENT.test(text.slice(0, m.index))) hits++;
+        }
+        if (hits > (best?.hits ?? 0)) best = { spec, hits };
+      }
     }
   }
   return best?.spec ?? null;
@@ -563,9 +616,14 @@ export function analyzePdfSamples(samples: AnalysisSample[], kindHint?: Statemen
   const descriptionAfterAmount = rowStyle === 'everyRow' && tr.worded >= Math.max(2, tr.transactions * 0.2) && tr.worded >= tr.other * 2;
   if (descriptionAfterAmount) notes.push('Descriptions continue on the lines below each amount; they are joined to their transaction up to the next date.');
   const merged = rows.some((r) => r.tokens.some((t) => t.date?.format === dateFormat && t.date.length < t.text.length && master.dates.some((c) => Math.abs(c.at - t.line.x0) <= 4)));
-  const period = findPeriod(rows);
+  // The end date alone is only worth reading when something needs it: dates without a year.
+  const range = findPeriod(rows);
+  const period = range ?? (hasYear(dateFormat) ? null : findEndDate(rows, dateFormat.startsWith('dd')));
+  if (period && !range) {
+    notes.push(`No start of the statement period was found, only its end date (after “${period.prefix}”). Transactions are dated in the months up to it.`);
+  }
   if (!period) {
-    if (!hasYear(dateFormat)) notes.push('Transaction dates have no year, but no statement period (“<date> to <date>”) was found. Enter how the period is written, or the dates can’t be read.');
+    if (!hasYear(dateFormat)) notes.push('Transaction dates have no year, but no statement period (“<date> to <date>”) or statement end date was found. Enter how the period is written, or the dates can’t be read.');
     else notes.push('No statement period was found; transaction dates carry their year, so it isn’t needed.');
   }
 

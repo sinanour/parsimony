@@ -293,10 +293,12 @@ user pick a format and parses the file again with `formatIdx`, which bypasses th
   2. clear held description lines (`dayGroups`: anything in the date column);
   3. set statement fields: the last non-empty cell is the value, the label is the cell before it or all
      cells before it joined; `set` rules take the first readable match, `add` rules add to a set value;
-  4. carry the statement period (`<prefix> <start> <separator> <end>`), tried with the cells joined by a
-     space and then by nothing; the row is then skipped;
+  4. carry the statement period (`<prefix> <start> <separator> <end>`, or `<prefix> <end>` when the
+     separator is null), tried with the cells joined by a space and then by nothing; the row is then skipped;
   5. date a transaction: without a year in the format, the period's end year, then its start year,
-     whichever lands inside the period; nothing is dated before the period (and, for bank layouts with an
+     whichever lands inside the period (with only an end date, the 334 days up to it: under a year, so the
+     year is never ambiguous, and short of it by a month, so a due date after the end isn't dated a year back);
+     nothing is dated before the period (and, for bank layouts with an
      account-number rule or account sections, the account number) is found;
   6. complete a transaction when a non-zero amount is seen (`everyRow`: the dated line's description plus
      continuation lines; `dayGroups`: held lines plus the amount line's description). With

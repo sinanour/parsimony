@@ -335,12 +335,18 @@ export interface PdfGrid {
   rowSnap: number;
 }
 
-/** "<prefix> <start date> <separator> <end date>", e.g. "STATEMENT FROM DEC 15 TO JAN 14 2026". */
+/**
+ * How a statement prints its period: "<prefix> <start date> <separator> <end date>", e.g. "STATEMENT FROM DEC 15
+ * TO JAN 14 2026", or only its end, "<prefix> <end date>", e.g. "Statement date: January 14, 2026".
+ */
 export interface PdfPeriodSpec {
-  /** Text just before the start date; empty when the dates aren't introduced by a label. */
+  /**
+   * Text just before the first date; empty when the dates aren't introduced by a label. Required when only the
+   * end date is printed, since nothing else tells it from the statement's other dates.
+   */
   prefix: string;
-  /** The word between the two dates, e.g. "to". */
-  separator: string;
+  /** The word between the two dates, e.g. "to"; null when the statement only prints the end date. */
+  separator: string | null;
   /** Excel date format of a date with its year (the start date may leave the year out), e.g. "mmmm d yyyy". */
   dateFormat: string;
 }
@@ -369,7 +375,7 @@ export type PdfAmountSpec =
 export interface PdfTransactionSpec {
   /** Zero-based cell index of the date. */
   dateColumn: number;
-  /** Excel date format; without a year (e.g. "d mmm"), dates take the year that puts them inside the statement period. */
+  /** Excel date format; without a year (e.g. "d mmm"), dates take the year that puts them inside the statement period (or, when only its end is printed, in the months up to it). */
   dateFormat: string;
   descriptionColumn: number;
   amounts: PdfAmountSpec;
@@ -465,7 +471,8 @@ export interface PdfSampleResult {
   sections: { accountNumber: string; transactions: number; totalDebits: string | null; totalCredits: string | null }[];
   /** Rows the layout extracted, in the row parser's column order. */
   transactions: { date: string; description: string; debit: number | null; credit: number | null; accountNumber: string | null }[];
-  period: { start: string; end: string } | null;
+  /** `start` is null when the statement only prints the end of its period. */
+  period: { start: string | null; end: string } | null;
   fields: Partial<Record<PdfFieldName, string>>;
   warnings: string[];
 }

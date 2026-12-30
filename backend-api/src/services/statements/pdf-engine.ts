@@ -59,16 +59,44 @@ function looseLiteral(text: string): string {
     .join(' ?');
 }
 
-/** "<prefix> <start> <separator> <end>": the start date may leave out its year. */
+/** A statement's period; `start` is null when the statement only prints the end. */
+export interface StatementPeriod {
+  start: CalendarDate | null;
+  end: CalendarDate;
+}
+
+/**
+ * When a statement only prints its end date, how many days before it a transaction dated without a year may be:
+ * a year less a month. Under a year, so one year at most fits; and a month short of it, so a date just after the
+ * end (a payment due date) isn't taken for a transaction of a year ago.
+ */
+const END_ONLY_MAX_DAYS = 334;
+
+const daysBefore = (d: CalendarDate, days: number): CalendarDate => {
+  const at = new Date(Date.UTC(d.year, d.month - 1, d.day - days));
+  return { year: at.getUTCFullYear(), month: at.getUTCMonth() + 1, day: at.getUTCDate() };
+};
+
+/** "<prefix> <start> <separator> <end>", where the start date may leave out its year; or "<prefix> <end>". */
 export function periodPattern(p: PdfPeriodSpec): RegExp {
   const full = dateSource(p.dateFormat);
+  // The date must end there: "mm/dd/yy" doesn't read "01/14/2026" as 2020.
+  if (p.separator === null) return new RegExp(`${looseLiteral(p.prefix)} ?(${full})(?!\\d)`, 'i');
   const short = dateSource(withoutYear(p.dateFormat));
   const prefix = p.prefix.trim() ? `${looseLiteral(p.prefix)} ?` : '';
   return new RegExp(`${prefix}(${full}|${short}) ?${looseLiteral(p.separator)} ?(${full})`, 'i');
 }
 
-/** Reads a matched period; a start without a year takes the end's, or the one before when that would put it after the end. */
-export function readPeriod(p: PdfPeriodSpec, from: string, to: string): { start: CalendarDate; end: CalendarDate } | null {
+/**
+ * Reads the period from a match of its pattern. A start without a year takes the end's, or the one before when
+ * that would put it after the end.
+ */
+export function readPeriod(p: PdfPeriodSpec, match: RegExpExecArray): StatementPeriod | null {
+  if (p.separator === null) {
+    const end = parseDate(match[1], p.dateFormat);
+    return end && { start: null, end };
+  }
+  const [, from, to] = match;
   const end = parseDate(to, p.dateFormat);
   if (!end) return null;
   let start = parseDate(from, p.dateFormat);
@@ -146,6 +174,8 @@ export function layoutRows(spec: PdfLayoutSpec, pages: PdfPage[]): PdfSampleResu
   return out;
 }
 
+const shownPeriod = (p: StatementPeriod | null): PdfSampleResult['period'] => p && { start: p.start && isoDate(p.start), end: isoDate(p.end) };
+
 /** Reads a statement's pages with a layout. Never throws on odd content: problems are warnings. */
 export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: string): PdfLayoutResult {
   const t = spec.transactions;
@@ -163,8 +193,7 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
   const yearInFormat = hasYear(t.dateFormat);
 
   const fields: { accountNumber: string | null; totalDebits: number | null; totalCredits: number | null } = { accountNumber: null, totalDebits: null, totalCredits: null };
-  let start: CalendarDate | null = null;
-  let end: CalendarDate | null = null;
+  let period: StatementPeriod | null = null;
   let txDate: CalendarDate | null = null;
   /** everyRow: the current transaction's description. */
   let description: string | null = null;
@@ -184,11 +213,13 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
   /** The date in a date cell, or null when it isn't one (or, without a year, falls outside the period). */
   const dateOf = (value: string): CalendarDate | null => {
     if (yearInFormat) return parseDate(value, t.dateFormat);
-    if (!start || !end) return null;
+    if (!period) return null;
+    const { end } = period;
+    const start = period.start ?? daysBefore(end, END_ONLY_MAX_DAYS);
     for (const year of [end.year, start.year]) {
       const dt = parseDate(`${value} ${year}`, `${t.dateFormat} yyyy`);
-      if (!dt) break;
-      if (cmp(start, dt) <= 0 && cmp(dt, end) <= 0) return dt;
+      // Not a date, or 29 February in the wrong one of the two years.
+      if (dt && cmp(start, dt) <= 0 && cmp(dt, end) <= 0) return dt;
     }
     return null;
   };
@@ -368,16 +399,15 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
       }
     }
 
-    if (spec.period && periodRe && (start === null || end === null)) {
+    if (spec.period && periodRe && !period) {
       // The grid sometimes splits the period mid-word, so try the cells joined both ways.
       let matched = false;
       for (const sep of [' ', '']) {
         const m = periodRe.exec(values.join(sep).replace(/\s+/g, ' ').slice(0, MAX_MATCH_TEXT));
         if (!m) continue;
         matched = true;
-        const period = readPeriod(spec.period, m[1], m[2]);
+        period = readPeriod(spec.period, m);
         if (period) {
-          ({ start, end } = period);
           highlight(index, 'period');
           break;
         }
@@ -387,7 +417,7 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
     }
 
     let dated = false;
-    if ((!spec.period || (start && end)) && (!needAccount || fields.accountNumber !== null)) {
+    if ((!spec.period || period) && (!needAccount || fields.accountNumber !== null)) {
       const dt = dateOf(cell(t.dateColumn));
       if (dt) {
         txDate = dt;
@@ -470,7 +500,7 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
     // Re-read as the original did (cells joined with tabs and parsed again), so quoting behaves the same.
     rows: out.map((cells) => readCsv(cells.join('\t'), '\t')[0] ?? []),
     warnings,
-    detail: { grid, highlights, sections, transactions, period: start && end ? { start: isoDate(start), end: isoDate(end) } : null, fields: shown },
+    detail: { grid, highlights, sections, transactions, period: shownPeriod(period), fields: shown },
   };
 }
 
