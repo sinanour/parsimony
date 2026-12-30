@@ -61,9 +61,11 @@ const specSchema = z
     period: z
       .object({
         prefix: text(0),
-        separator: text(1),
+        // Null: the statement only prints the end of its period.
+        separator: text(1).nullable(),
         dateFormat: dateFormat(true),
       })
+      .refine((p) => p.separator !== null || p.prefix.trim(), { message: 'is required when statements only show the end date', path: ['prefix'] })
       .nullable(),
     fields: z.array(fieldRule).max(LAYOUT_LIMITS.rules),
     transactions: z.object({

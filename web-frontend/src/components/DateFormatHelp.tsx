@@ -6,7 +6,7 @@ import { colorBorderDividerDefault } from '@cloudscape-design/design-tokens';
 import { formatExample, hasYear } from '../../../shared/date-format';
 
 /** Where a date format is entered: each says what it must contain. */
-export type DateFormatUse = 'csv' | 'transaction' | 'period';
+export type DateFormatUse = 'csv' | 'transaction' | 'period' | 'endDate';
 
 const CODES: [code: string, meaning: string, reads: string][] = [
   ['d or dd', 'Day', '5 or 05 (either way)'],
@@ -34,6 +34,7 @@ const NOTES: Record<DateFormatUse, string> = {
   csv: 'Enter one format per line. Each date is tried with them in order, and the first that fits is used.',
   transaction: 'Leave out the year if the statement does: dates then take the year that puts them inside the statement period.',
   period: 'Include the year. The start date may leave it out (“Dec 15 to Jan 14, 2026”); it then takes the end date’s year.',
+  endDate: 'Include the year: transaction dates without one take theirs from this date.',
 };
 
 const cell = { padding: '2px 12px 2px 0', verticalAlign: 'top', textAlign: 'left' } as const;

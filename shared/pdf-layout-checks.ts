@@ -83,8 +83,9 @@ export function strippedCharacterIssues(spec: PdfLayoutSpec): StrippedCharacterI
     if (characters.length) issues.push({ path, what, characters });
   };
   if (spec.period) {
-    check('spec.period.prefix', 'The text before the period’s dates', spec.period.prefix);
-    check('spec.period.separator', 'The word between the period’s dates', spec.period.separator);
+    const { prefix, separator } = spec.period;
+    check('spec.period.prefix', separator === null ? 'The text before the statement’s end date' : 'The text before the period’s dates', prefix);
+    if (separator !== null) check('spec.period.separator', 'The word between the period’s dates', separator);
     // Only a date format's literal text is looked for as written; its codes (mmm, yyyy) aren't.
     check('spec.period.dateFormat', 'The statement period’s date format', dateFormatLiterals(spec.period.dateFormat));
   }

@@ -165,6 +165,8 @@ interface Draft {
   rowSnap: string;
   stripCharacters: string;
   hasPeriod: boolean;
+  /** `endOnly`: statements only print the end date; the separator is kept while it's picked. */
+  periodDates: "range" | "endOnly";
   periodPrefix: string;
   periodSeparator: string;
   periodDateFormat: string;
@@ -205,6 +207,7 @@ function toDraft(l: PdfLayoutInput): Draft {
     rowSnap: String(s.grid.rowSnap),
     stripCharacters: s.stripCharacters,
     hasPeriod: s.period !== null,
+    periodDates: s.period && s.period.separator === null ? "endOnly" : "range",
     periodPrefix: s.period?.prefix ?? "",
     periodSeparator: s.period?.separator ?? "to",
     periodDateFormat: s.period?.dateFormat ?? "mmm d yyyy",
@@ -253,7 +256,8 @@ function toSpec(d: Draft): PdfLayoutSpec {
     period: d.hasPeriod
       ? {
           prefix: d.periodPrefix,
-          separator: d.periodSeparator.trim(),
+          separator:
+            d.periodDates === "range" ? d.periodSeparator.trim() : null,
           dateFormat: d.periodDateFormat.trim(),
         }
       : null,
@@ -321,7 +325,10 @@ function validate(d: Draft): Record<string, string> {
     e["spec.stripCharacters"] = "Digits and spaces can’t be stripped";
 
   if (d.hasPeriod) {
-    if (!d.periodSeparator.trim())
+    if (d.periodDates === "endOnly") {
+      if (!d.periodPrefix.trim())
+        e["spec.period.prefix"] = "Enter the text before the end date";
+    } else if (!d.periodSeparator.trim())
       e["spec.period.separator"] = "Enter the word between the dates";
     const f = dateFormatError(d.periodDateFormat, "dayMonthAndYear");
     if (f) e["spec.period.dateFormat"] = f;
@@ -471,7 +478,9 @@ function SampleResultView({
             {
               label: "Statement period",
               value: sample.period
-                ? `${sample.period.start} to ${sample.period.end}`
+                ? sample.period.start
+                  ? `${sample.period.start} to ${sample.period.end}`
+                  : `Ends ${sample.period.end}`
                 : spec.period
                   ? "Not found"
                   : "Not read by this layout",
@@ -730,6 +739,7 @@ export function PdfLayoutEditor({
   };
   const filesError = sampleFilesError(files);
   const cells = cellCount(d);
+  const endOnly = d.periodDates === "endOnly";
   /** The layout as JSON, when it can be tested (null: its fields have errors). */
   const specKey = Object.keys(clientErrors).some((k) => k.startsWith("spec."))
     ? null
@@ -1307,7 +1317,7 @@ export function PdfLayoutEditor({
         header={
           <Header
             variant="h2"
-            description='Read from a line like "Statement from Dec 15 to Jan 14 2026". Needed when transaction dates have no year.'
+            description='Read from a line like "Statement from Dec 15 to Jan 14 2026", or "Statement date: Jan 14 2026". Needed when transaction dates have no year.'
           >
             Statement period
           </Header>
@@ -1323,38 +1333,79 @@ export function PdfLayoutEditor({
             </Toggle>
           </FormField>
           {d.hasPeriod && (
-            <ColumnLayout columns={3}>
+            <FormField label="Dates shown">
+              <RadioGroup
+                value={d.periodDates}
+                onChange={(e) =>
+                  set({
+                    periodDates: e.detail.value as Draft["periodDates"],
+                  })
+                }
+                items={[
+                  {
+                    value: "range",
+                    label: "Start and end dates",
+                  },
+                  {
+                    value: "endOnly",
+                    label: "Only the end date",
+                    description:
+                      "Transaction dates without a year are taken from the 11 months up to it.",
+                  },
+                ]}
+              />
+            </FormField>
+          )}
+          {d.hasPeriod && (
+            <ColumnLayout columns={endOnly ? 2 : 3}>
               <FormField
-                label="Text before the dates"
-                constraintText="Optional"
+                label={
+                  endOnly ? "Text before the end date" : "Text before the dates"
+                }
+                constraintText={
+                  endOnly
+                    ? "As printed, with any colon. It tells the end date from other dates."
+                    : "Optional"
+                }
                 errorText={err("spec.period.prefix")}
                 warningText={warn("spec.period.prefix")}
               >
                 <Input
                   value={d.periodPrefix}
                   onChange={(e) => set({ periodPrefix: e.detail.value })}
-                  placeholder="e.g. Statement from"
+                  placeholder={
+                    endOnly ? "e.g. Statement date:" : "e.g. Statement from"
+                  }
                   nativeInputAttributes={{ maxLength: PDF_LAYOUT_LIMITS.label }}
                 />
               </FormField>
-              <FormField
-                label="Word between the dates"
-                errorText={err("spec.period.separator")}
-                warningText={warn("spec.period.separator")}
-              >
-                <Input
-                  value={d.periodSeparator}
-                  onChange={(e) => set({ periodSeparator: e.detail.value })}
-                  placeholder="e.g. to"
-                  nativeInputAttributes={{ maxLength: PDF_LAYOUT_LIMITS.label }}
-                />
-              </FormField>
+              {!endOnly && (
+                <FormField
+                  label="Word between the dates"
+                  errorText={err("spec.period.separator")}
+                  warningText={warn("spec.period.separator")}
+                >
+                  <Input
+                    value={d.periodSeparator}
+                    onChange={(e) => set({ periodSeparator: e.detail.value })}
+                    placeholder="e.g. to"
+                    nativeInputAttributes={{
+                      maxLength: PDF_LAYOUT_LIMITS.label,
+                    }}
+                  />
+                </FormField>
+              )}
               <FormField
                 label="Date format"
-                info={<DateFormatHelp use="period" />}
+                info={<DateFormatHelp use={endOnly ? "endDate" : "period"} />}
                 constraintText={
-                  dateFormatExampleText(d.periodDateFormat, "period") ??
-                  "With the year. The start date may leave it out."
+                  dateFormatExampleText(
+                    d.periodDateFormat,
+                    endOnly ? "endDate" : "period",
+                  ) ??
+                  (endOnly
+                    ? "With the year."
+                    : "With the year. The start date may leave it out.")
                 }
                 errorText={err("spec.period.dateFormat")}
                 warningText={warn("spec.period.dateFormat")}
