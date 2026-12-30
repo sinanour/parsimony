@@ -7,10 +7,10 @@ import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { Db } from '../src/db';
 import { migrate } from '../src/migrations';
 import { localToday } from '../src/routes/common';
-import { automaticSection, fiscalYearEnd, pnlCategories, profitAndLoss, resolvePeriod, setFiscalYearEnd, setPnlSection, statementRows } from '../src/services/profit-and-loss';
+import { automaticSection, fiscalYearEnd, pnlCategories, profitAndLoss, resolvePeriod, resolveRange, setFiscalYearEnd, setPnlSection, statementRows } from '../src/services/profit-and-loss';
 import { amountFormatter, printable, profitAndLossPdf } from '../src/services/profit-and-loss-pdf';
 import { extractPdfPages } from '../src/services/statements/pdf-text';
-import { MONTH_DAYS, PNL_PERIODS, type PnlPeriod, type PnlRow, type ProfitAndLossReport } from '../../shared/types';
+import { MONTH_DAYS, PNL_PERIODS, type PnlPeriod, type PnlRange, type PnlRow, type ProfitAndLossReport } from '../../shared/types';
 import { ADMIN, startApp, type TestApp } from './helpers';
 
 const brief = (rows: PnlRow[]) => rows.map((r) => (r.amount === null ? r.label : `${r.label}: ${r.amount}`));
@@ -35,29 +35,24 @@ describe('periods', () => {
     const expected: Record<PnlPeriod, string> = {
       'current-fiscal-year': '2026-07-01 2027-06-30 *',
       'last-fiscal-year': '2025-07-01 2026-06-30',
-      'current-calendar-year': '2026-01-01 2026-12-31 *',
-      'last-calendar-year': '2025-01-01 2025-12-31',
       'current-fiscal-quarter': '2026-10-01 2026-12-31 *',
       'last-fiscal-quarter': '2026-07-01 2026-09-30',
-      'current-calendar-quarter': '2026-10-01 2026-12-31 *',
-      'last-calendar-quarter': '2026-07-01 2026-09-30',
     };
+    assert.deepEqual([...PNL_PERIODS], Object.keys(expected));
     for (const p of PNL_PERIODS) assert.equal(at(p, '2026-11-15', 6), expected[p], p);
   });
 
   test('fiscal quarters follow the fiscal year, not the calendar', () => {
     assert.equal(at('current-fiscal-quarter', '2026-02-10', 1), '2026-02-01 2026-04-30 *');
     assert.equal(at('last-fiscal-quarter', '2026-02-10', 1), '2025-11-01 2026-01-31');
-    assert.equal(at('current-calendar-quarter', '2026-02-10', 1), '2026-01-01 2026-03-31 *');
-    assert.equal(at('last-calendar-quarter', '2026-02-10', 1), '2025-10-01 2025-12-31');
   });
 
   test('the last day of a period is still in it, and the next day starts the next', () => {
     assert.equal(at('current-fiscal-year', '2026-03-31', 3), '2025-04-01 2026-03-31 *');
     assert.equal(at('current-fiscal-year', '2026-04-01', 3), '2026-04-01 2027-03-31 *');
     assert.equal(at('last-fiscal-year', '2026-04-01', 3), '2025-04-01 2026-03-31');
-    assert.equal(at('current-calendar-quarter', '2026-12-31', 12), '2026-10-01 2026-12-31 *');
-    assert.equal(at('last-calendar-quarter', '2027-01-01', 12), '2026-10-01 2026-12-31');
+    assert.equal(at('current-fiscal-quarter', '2026-12-31', 12), '2026-10-01 2026-12-31 *');
+    assert.equal(at('last-fiscal-quarter', '2027-01-01', 12), '2026-10-01 2026-12-31');
   });
 
   test('a fiscal year ending in February ends on the 29th in leap years', () => {
@@ -73,7 +68,6 @@ describe('periods', () => {
     assert.equal(uk('current-fiscal-quarter', '2026-07-05'), '2026-04-06 2026-07-05 *');
     assert.equal(uk('current-fiscal-quarter', '2026-07-06'), '2026-07-06 2026-10-05 *');
     assert.equal(uk('last-fiscal-quarter', '2026-01-03'), '2025-07-06 2025-10-05');
-    assert.equal(uk('current-calendar-quarter', '2026-04-05'), '2026-04-01 2026-06-30 *');
   });
 
   test('quarters end on the last day of months that are too short', () => {
@@ -89,10 +83,11 @@ describe('periods', () => {
 
   test('a December year end matches the calendar', () => {
     for (const today of ['2026-01-01', '2026-06-30', '2026-12-31']) {
-      for (const p of PNL_PERIODS.filter((x) => x.includes('fiscal'))) {
-        assert.equal(at(p, today, 12), at(p.replace('fiscal', 'calendar') as PnlPeriod, today, 12));
-      }
+      assert.equal(at('current-fiscal-year', today, 12), '2026-01-01 2026-12-31 *');
+      assert.equal(at('last-fiscal-year', today, 12), '2025-01-01 2025-12-31');
     }
+    assert.equal(at('current-fiscal-quarter', '2026-05-15', 12), '2026-04-01 2026-06-30 *');
+    assert.equal(at('last-fiscal-quarter', '2026-05-15', 12), '2026-01-01 2026-03-31');
   });
 
   test('for every year end and month, the periods hold today and follow one another', () => {
@@ -101,7 +96,7 @@ describe('periods', () => {
     const ends = MONTH_DAYS.flatMap((n, i) => [null, 1, 15, n - 1].map((day) => ({ month: i + 1, day })));
     for (const end of ends) {
       for (const today of days) {
-        for (const unit of ['fiscal-year', 'fiscal-quarter', 'calendar-year', 'calendar-quarter']) {
+        for (const unit of ['fiscal-year', 'fiscal-quarter']) {
           const current = resolvePeriod(`current-${unit}` as PnlPeriod, today, end);
           const last = resolvePeriod(`last-${unit}` as PnlPeriod, today, end);
           assert.ok(current.startDate <= today && today <= current.endDate, `${unit} ${today} end ${JSON.stringify(end)}`);
@@ -110,6 +105,16 @@ describe('periods', () => {
           if (unit === 'fiscal-year' && end.day) assert.equal(Number(current.endDate.slice(8)), end.day);
         }
       }
+    }
+  });
+
+  test('dates are taken as given, whatever the fiscal year, and are in progress while they hold today', () => {
+    const range = { startDate: '2026-02-10', endDate: '2026-05-03' };
+    for (const end of [{ month: 12, day: null }, { month: 4, day: 5 }]) {
+      for (const [today, inProgress] of [['2026-02-09', false], ['2026-02-10', true], ['2026-05-03', true], ['2026-05-04', false]] as const) {
+        assert.deepEqual(resolveRange(range, today, end), { ...range, inProgress }, today);
+      }
+      for (const p of PNL_PERIODS) assert.deepEqual(resolveRange(p, '2026-03-01', end), resolvePeriod(p, '2026-03-01', end));
     }
   });
 });
@@ -204,7 +209,7 @@ describe('figures', () => {
     db.run('INSERT INTO expense (transaction_date, category, exemption, description, amount, account_idx) VALUES (?, ?, ?, ?, ?, ?)', [date, category, exemption, 'x', amount, acct]);
   const deposit = (date: string, amount: number, income: number, reviewed: boolean, acct = corp, description: string | null = 'Client') =>
     db.run('INSERT INTO deposit (transaction_date, description, amount, income_amount, reviewed, account_idx) VALUES (?, ?, ?, ?, ?, ?)', [date, description, amount, income, reviewed, acct]);
-  const report = (period: PnlPeriod = 'current-fiscal-year', today = '2026-06-15') => profitAndLoss(db, period, today, 'CAD');
+  const report = (range: PnlRange = 'current-fiscal-year', today = '2026-06-15') => profitAndLoss(db, range, today, 'CAD');
 
   before(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'parsimony-pnl-'));
@@ -351,12 +356,31 @@ describe('figures', () => {
     expense('2026-04-01', 2, 'First day');
     expense('2027-03-31', 4, 'Last day');
     expense('2027-04-01', 8, 'After');
-    const labels = (p: PnlPeriod, today?: string) => report(p, today).rows.filter((x) => x.kind === 'line').map((x) => x.label);
+    const labels = (p: PnlRange, today?: string) => report(p, today).rows.filter((x) => x.kind === 'line').map((x) => x.label);
     assert.deepEqual(labels('current-fiscal-year'), ['Last day', 'First day']);
     assert.deepEqual(labels('last-fiscal-year'), ['Before']);
     assert.deepEqual(labels('current-fiscal-quarter'), ['First day']);
-    assert.deepEqual(labels('last-calendar-quarter'), ['Before']);
-    assert.deepEqual(labels('last-calendar-year', '2027-05-01'), ['First day', 'Before']);
+    assert.deepEqual(labels('last-fiscal-quarter'), ['Before']);
+    assert.deepEqual(labels({ startDate: '2026-03-31', endDate: '2026-04-01' }), ['First day', 'Before']);
+    assert.deepEqual(labels({ startDate: '2026-04-01', endDate: '2027-03-31' }), ['Last day', 'First day']);
+    assert.deepEqual(labels({ startDate: '2026-04-01', endDate: '2026-04-01' }), ['First day'], 'a single day');
+    assert.deepEqual(labels({ startDate: '2026-04-02', endDate: '2027-03-30' }), []);
+  });
+
+  test('a date range reports everything the period with the same dates does', () => {
+    setFiscalYearEnd(db, { month: 3, day: null });
+    deposit('2025-04-01', 1000, 1000, true);
+    deposit('2026-03-31', 300, 0, false);
+    deposit('2026-04-01', 7, 7, true);
+    expense('2025-12-31', 40, 'Office');
+    expense('2026-01-01', 5, null);
+    const period = report('last-fiscal-year');
+    const dates = report({ startDate: '2025-04-01', endDate: '2026-03-31' });
+    assert.equal(period.period, 'last-fiscal-year');
+    assert.equal(dates.period, null);
+    assert.deepEqual({ ...dates, period: period.period, heading: period.heading }, period);
+    assert.equal(amountOf(dates.rows, 'Net income'), 1255);
+    assert.deepEqual(dates.unreviewedDeposits, { count: 1, total: 300 });
   });
 
   test('agrees with the business export', () => {
@@ -373,11 +397,14 @@ describe('figures', () => {
 
   test('the heading says which period, and whether it is over', () => {
     setFiscalYearEnd(db, { month: 9, day: null });
-    assert.equal(report('current-fiscal-year').heading, 'For the fiscal year ending September 30, 2026 (in progress)');
-    assert.equal(report('last-fiscal-year').heading, 'For the fiscal year ended September 30, 2025');
-    assert.equal(report('last-calendar-quarter').heading, 'For the calendar quarter ended March 31, 2026');
+    assert.equal(report('current-fiscal-year').heading, 'For the fiscal year ending 2026-09-30 (in progress)');
+    assert.equal(report('last-fiscal-year').heading, 'For the fiscal year ended 2025-09-30');
+    assert.equal(report('current-fiscal-quarter').heading, 'For the fiscal quarter ending 2026-06-30 (in progress)');
+    assert.equal(report('last-fiscal-quarter').heading, 'For the fiscal quarter ended 2026-03-31');
+    assert.equal(report({ startDate: '2026-02-01', endDate: '2026-03-15' }).heading, 'For the period from 2026-02-01 to 2026-03-15');
+    assert.equal(report({ startDate: '2026-02-01', endDate: '2026-06-15' }).heading, 'For the period from 2026-02-01 to 2026-06-15 (in progress)');
     setFiscalYearEnd(db, { month: 4, day: 5 });
-    assert.equal(report('last-fiscal-year').heading, 'For the fiscal year ended April 5, 2026');
+    assert.equal(report('last-fiscal-year').heading, 'For the fiscal year ended 2026-04-05');
     assert.equal(report().basis, 'Unaudited · Cash basis · Amounts in CAD');
   });
 
@@ -403,7 +430,7 @@ describe('PDF', () => {
     endDate: '2025-12-31',
     inProgress: false,
     fiscalYearEnd: { month: 12, day: null },
-    heading: 'For the fiscal year ended December 31, 2025',
+    heading: 'For the fiscal year ended 2025-12-31',
     basis: 'Unaudited · Cash basis · Amounts in CAD',
     rows,
     hasTransactions: true,
@@ -416,7 +443,7 @@ describe('PDF', () => {
     const rows = statementRows([{ label: 'Deposits', amount: 1234.5 }], placed([{ label: 'Rent', amount: 2000 }, { label: 'Travel', amount: -5 }]));
     const [page, ...more] = await pdfText(await profitAndLossPdf(make(rows), CAD));
     assert.equal(more.length, 0);
-    for (const s of ['Profit and Loss Statement', 'For the fiscal year ended December 31, 2025', 'Cash basis', 'Page 1 of 1', '1,234.50', '2,000.00', '(5.00)', '(760.50)', 'Net loss']) {
+    for (const s of ['Profit and Loss Statement', 'For the fiscal year ended 2025-12-31', 'Cash basis', 'Page 1 of 1', '1,234.50', '2,000.00', '(5.00)', '(760.50)', 'Net loss']) {
       assert.ok(page.includes(s), s);
     }
     for (const r of rows) assert.ok(page.includes(r.label), r.label);
@@ -427,7 +454,7 @@ describe('PDF', () => {
     const pages = await pdfText(await profitAndLossPdf(make(statementRows([], placed(lines))), CAD));
     assert.ok(pages.length > 2);
     pages.forEach((p, i) => {
-      assert.ok(p.includes('For the fiscal year ended December 31, 2025'));
+      assert.ok(p.includes('For the fiscal year ended 2025-12-31'));
       assert.ok(p.includes(`Page ${i + 1} of ${pages.length}`));
     });
     for (const l of lines) assert.equal(pages.filter((p) => p.includes(l.label)).length, 1, l.label);
@@ -486,10 +513,35 @@ describe('API', () => {
     }
   });
 
-  test('refuses unknown periods and formats, and callers who are not signed in', async () => {
-    assert.equal((await t.api('GET', `${URL}?period=next-fiscal-year`, undefined, { token: admin })).status, 400);
-    assert.equal((await t.api('GET', `${URL}?format=docx`, undefined, { token: admin })).status, 400);
+  test('accepts any date range, for every role', async () => {
+    const today = localToday();
+    for (const token of [admin, reader]) {
+      const { status, data } = await t.api('GET', `${URL}?startDate=${today}&endDate=${today}`, undefined, { token });
+      assert.equal(status, 200);
+      assert.deepEqual([data.period, data.startDate, data.endDate, data.inProgress], [null, today, today, true]);
+      assert.ok(JSON.stringify(data.rows).includes('8642097'));
+    }
+    const { data } = await t.api('GET', `${URL}?startDate=1990-01-01&endDate=1990-02-28`, undefined, { token: admin });
+    assert.deepEqual([data.hasTransactions, data.inProgress], [false, false]);
+  });
+
+  test('refuses unknown periods and formats, bad ranges, and callers who are not signed in', async () => {
+    const bad = [
+      'period=next-fiscal-year',
+      'period=current-calendar-year',
+      'period=last-calendar-quarter',
+      'format=docx',
+      'startDate=2026-01-01',
+      'endDate=2026-01-01',
+      'startDate=2026-02-01&endDate=2026-01-31',
+      'startDate=2026-02-30&endDate=2026-03-31',
+      'startDate=2026/01/01&endDate=2026/01/31',
+      'startDate=2026-01-01T00:00:00Z&endDate=2026-01-31',
+      'period=last-fiscal-year&startDate=2026-01-01&endDate=2026-01-31',
+    ];
+    for (const q of bad) assert.equal((await t.api('GET', `${URL}?${q}`, undefined, { token: admin })).status, 400, q);
     assert.equal((await t.api('GET', URL)).status, 401);
+    assert.equal((await t.api('GET', `${URL}?startDate=2026-01-01&endDate=2026-01-31`)).status, 401);
   });
 
   test('the fiscal year end is validated, saved, audited and used', async () => {
@@ -535,7 +587,7 @@ describe('API', () => {
     const mine = res.data.find((c: any) => c.category === category);
     assert.equal(mine.section, 'costOfGoodsSold');
     assert.equal(mine.isChosen, true);
-    const { data } = await t.api('GET', `${URL}?period=current-calendar-year`, undefined, { token: reader });
+    const { data } = await t.api('GET', `${URL}?startDate=2000-01-01&endDate=${localToday()}`, undefined, { token: reader });
     const labels = data.rows.map((r: PnlRow) => r.label);
     assert.equal(labels[labels.indexOf('Cost of goods sold') + 1], category);
     assert.equal(await personalData(), before);
@@ -543,14 +595,22 @@ describe('API', () => {
   });
 
   test('exports the period as a PDF download', async () => {
-    const res = await pdf(admin, '&period=last-calendar-year');
+    const res = await pdf(admin, '&period=last-fiscal-year');
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('content-type'), 'application/pdf');
-    const year = Number(localToday().slice(0, 4)) - 1;
-    assert.equal(res.headers.get('content-disposition'), `attachment; filename="profit-and-loss-${year}-01-01-to-${year}-12-31.pdf"`);
+    const { data } = await t.api('GET', `${URL}?period=last-fiscal-year`, undefined, { token: admin });
+    assert.equal(res.headers.get('content-disposition'), `attachment; filename="profit-and-loss-${data.startDate}-to-${data.endDate}.pdf"`);
     const body = new Uint8Array(await res.arrayBuffer());
     assert.equal(Buffer.from(body.subarray(0, 5)).toString(), '%PDF-');
-    assert.ok((await pdfText(body))[0].includes(`For the calendar year ended December 31, ${year}`));
+    assert.ok((await pdfText(body))[0].includes(`For the fiscal year ended ${data.endDate}`));
+  });
+
+  test('exports a date range as a PDF download', async () => {
+    const res = await pdf(admin, '&startDate=2025-02-01&endDate=2025-03-15');
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-disposition'), 'attachment; filename="profit-and-loss-2025-02-01-to-2025-03-15.pdf"');
+    assert.ok((await pdfText(new Uint8Array(await res.arrayBuffer())))[0].includes('For the period from 2025-02-01 to 2025-03-15'));
+    assert.equal((await pdf(admin, '&startDate=2025-02-01')).status, 400);
   });
 
   test('read-only users get masked labels, in JSON and PDF, with amounts intact', async () => {

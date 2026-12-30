@@ -615,18 +615,12 @@ export interface CorporateReport {
   rows: CorporateRow[];
 }
 
-/** The periods the profit and loss report covers (SPEC G5a); the first is the default. */
-export const PNL_PERIODS = [
-  'current-fiscal-year',
-  'last-fiscal-year',
-  'current-calendar-year',
-  'last-calendar-year',
-  'current-fiscal-quarter',
-  'last-fiscal-quarter',
-  'current-calendar-quarter',
-  'last-calendar-quarter',
-] as const;
+/** The relative periods the profit and loss report offers (SPEC G5a); the first is the default. */
+export const PNL_PERIODS = ['current-fiscal-year', 'last-fiscal-year', 'current-fiscal-quarter', 'last-fiscal-quarter'] as const;
 export type PnlPeriod = (typeof PNL_PERIODS)[number];
+
+/** What the profit and loss report covers: a relative period, or any dates (both inclusive). */
+export type PnlRange = PnlPeriod | DateRange;
 
 export const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
@@ -669,14 +663,15 @@ export interface PnlRow {
 }
 
 export interface ProfitAndLossReport {
-  period: PnlPeriod;
+  /** Null when the report was asked for by its dates. */
+  period: PnlPeriod | null;
   /** Both ends inclusive. */
   startDate: string;
   endDate: string;
   /** Whether the period includes today, so its figures are to date. */
   inProgress: boolean;
   fiscalYearEnd: FiscalYearEnd;
-  /** "For the fiscal year ended December 31, 2025". */
+  /** "For the fiscal year ended 2025-12-31", or "For the period from 2025-02-01 to 2025-03-15". */
   heading: string;
   /** "Unaudited · Cash basis · Amounts in CAD". */
   basis: string;

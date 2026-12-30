@@ -415,13 +415,21 @@ To roll back past it, restore the backup the server takes before applying migrat
 
 ### 2.8 Profit and loss
 
-`GET /api/reports/profit-and-loss?period=…` (SPEC G5) returns the finished statement, not raw totals.
-`services/profit-and-loss.ts` resolves the period from the server's date and the fiscal year end,
-sums deposits by description and expenses by category, puts each category in its section, and lays the result out
-as a flat list of rows (`section`, `line`, `subtotal`, `total`), each with its label and amount. The
-Cloudscape table and the PDF both render that list, so they can't disagree, and the layout is tested in one
-place. Lines are rounded to the cent first and totals are summed in cents from the rounded lines, so the
+`GET /api/reports/profit-and-loss` (SPEC G5) returns the finished statement, not raw totals. It takes either
+`period=` (one of `PNL_PERIODS`; the current fiscal year when nothing is given) or `startDate=` and `endDate=`
+(ISO 8601 dates, both inclusive), and refuses a mix of the two with a 400. `services/profit-and-loss.ts`
+resolves a period from the server's date and the fiscal year end, or takes the dates as they are (`period` is
+then `null` in the response). It sums deposits by description and expenses by category, puts each category in
+its section, and lays the result out as a flat list of rows (`section`, `line`, `subtotal`, `total`), each with
+its label and amount. The Cloudscape table and the PDF both render that list, so they can't disagree, and the
+layout is tested in one place. Lines are rounded to the cent first and totals are summed in cents from the rounded lines, so the
 statement always adds up as printed.
+
+The page's date range picker holds the periods as relative ranges with our own content for that tab, since
+Cloudscape's list always adds a custom *last N days*. The picker only identifies a period by its key; the dates
+come from the server. `shared/pnl-range.ts` checks entered dates and reads the range from the URL (`period`, or
+`from` and `to`), falling back to the default when it isn't valid. It is in `shared/` so that the backend's
+test suite can cover it.
 
 With `format=pdf` the same rows go to `services/profit-and-loss-pdf.ts`, which draws them with `pdf-lib`.
 That library is plain JavaScript with the standard fonts' metrics built in, so it also works bundled in the

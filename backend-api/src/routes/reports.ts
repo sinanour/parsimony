@@ -44,6 +44,20 @@ const periodTotalsQuery = z
   .refine((q) => q.months === undefined || q.startDate === undefined, { message: 'Give either months or a date range, not both', path: ['months'] })
   .refine((q) => !q.startDate || !q.endDate || q.startDate <= q.endDate, { message: 'End date must not be before start date', path: ['endDate'] });
 
+const profitAndLossQuery = z
+  .object({
+    period: z.enum(PNL_PERIODS).optional(),
+    startDate: isoDate.optional(),
+    endDate: isoDate.optional(),
+    format: z.enum(['json', 'pdf']).default('json'),
+  })
+  .refine((q) => (q.startDate === undefined) === (q.endDate === undefined), { message: 'Give both startDate and endDate, or neither', path: ['endDate'] })
+  .refine((q) => q.period === undefined || (q.startDate === undefined && q.endDate === undefined), {
+    message: 'Give either a period or a date range, not both',
+    path: ['period'],
+  })
+  .refine((q) => !q.startDate || !q.endDate || q.startDate <= q.endDate, { message: 'End date must not be before start date', path: ['endDate'] });
+
 /** `YYYY-MM-DD` plus `n` calendar months (the day must be valid in every month, e.g. the 1st). */
 function addMonths(iso: string, n: number): string {
   const total = Number(iso.slice(0, 4)) * 12 + Number(iso.slice(5, 7)) - 1 + n;
@@ -282,9 +296,10 @@ export const reportRoutes: RouteModule = (r, { db, config }) => {
   r.put('/api/reports/corporate/range', ({ body }) => setRange(db, 'corporate_date_range', body));
 
   r.get('/api/reports/profit-and-loss', async ({ query, user }) => {
-    const q = z.object({ period: z.enum(PNL_PERIODS).default(PNL_PERIODS[0]), format: z.enum(['json', 'pdf']).default('json') }).parse(queryObject(query));
-    const report = profitAndLoss(db, q.period, localToday(), config.currency);
-    if (q.format === 'json') return report;
+    const { period, startDate, endDate, format } = profitAndLossQuery.parse(queryObject(query));
+    const range = startDate && endDate ? { startDate, endDate } : (period ?? PNL_PERIODS[0]);
+    const report = profitAndLoss(db, range, localToday(), config.currency);
+    if (format === 'json') return report;
     // The router can't redact a finished PDF, so its text is redacted first.
     const pdf = await profitAndLossPdf(redactForRole(report, user), config);
     return new Reply(

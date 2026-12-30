@@ -10,6 +10,7 @@ import {
   type PnlCategory,
   type PnlCategoryUpdate,
   type PnlPeriod,
+  type PnlRange,
   type PnlRow,
   type PnlSection,
   type ProfitAndLossReport,
@@ -59,9 +60,9 @@ const nextDay = (iso: string) => new Date(Date.parse(`${iso}T00:00:00Z`) + 86_40
 
 /** The dates of `period`, given today (`YYYY-MM-DD`) and when the fiscal year ends. */
 export function resolvePeriod(period: PnlPeriod, today: string, fiscalEnd: FiscalYearEnd): ResolvedPeriod {
-  const [which, calendar, unit] = period.split('-');
+  const [which, , unit] = period.split('-');
   const length = unit === 'year' ? 12 : 3;
-  const { month, day } = calendar === 'fiscal' ? fiscalEnd : { month: 12, day: null };
+  const { month, day } = fiscalEnd;
   // The month the current period ends in: the first one, from this month on, that is a whole number of
   // periods from the year end, and whose last day of the period isn't over yet.
   let end = Number(today.slice(0, 4)) * 12 + Number(today.slice(5, 7)) - 1;
@@ -70,12 +71,17 @@ export function resolvePeriod(period: PnlPeriod, today: string, fiscalEnd: Fisca
   return { startDate: nextDay(dayIn(end - length, day)), endDate: dayIn(end, day), inProgress: which === 'current' };
 }
 
-/** `2026-12-31` → `December 31, 2026`. The statement's text is English, whatever the locale. */
-const longDate = (iso: string) => `${MONTH_NAMES[Number(iso.slice(5, 7)) - 1]} ${Number(iso.slice(8))}, ${iso.slice(0, 4)}`;
+/** The dates a range covers. Dates given as such are kept, and are in progress if they hold today. */
+export function resolveRange(range: PnlRange, today: string, fiscalEnd: FiscalYearEnd): ResolvedPeriod {
+  if (typeof range === 'string') return resolvePeriod(range, today, fiscalEnd);
+  const { startDate, endDate } = range;
+  return { startDate, endDate, inProgress: startDate <= today && today <= endDate };
+}
 
-function heading(period: PnlPeriod, { endDate, inProgress }: ResolvedPeriod): string {
-  const [, calendar, unit] = period.split('-');
-  return `For the ${calendar} ${unit} ${inProgress ? 'ending' : 'ended'} ${longDate(endDate)}${inProgress ? ' (in progress)' : ''}`;
+function heading(range: PnlRange, { startDate, endDate, inProgress }: ResolvedPeriod): string {
+  const covered =
+    typeof range === 'string' ? `fiscal ${range.split('-')[2]} ${inProgress ? 'ending' : 'ended'} ${endDate}` : `period from ${startDate} to ${endDate}`;
+  return `For the ${covered}${inProgress ? ' (in progress)' : ''}`;
 }
 
 // ---------- sections ----------
@@ -190,11 +196,11 @@ interface Totals {
   amount: number;
 }
 
-/** The statement for one period, as of `today` (`YYYY-MM-DD`). */
-export function profitAndLoss(db: Db, period: PnlPeriod, today: string, currency: string): ProfitAndLossReport {
+/** The statement for one period or date range, as of `today` (`YYYY-MM-DD`). */
+export function profitAndLoss(db: Db, range: PnlRange, today: string, currency: string): ProfitAndLossReport {
   const fiscalEnd = fiscalYearEnd(db);
-  const range = resolvePeriod(period, today, fiscalEnd);
-  const dates = [range.startDate, range.endDate];
+  const resolved = resolveRange(range, today, fiscalEnd);
+  const dates = [resolved.startDate, resolved.endDate];
   // Unreviewed deposits count in full, since any of it could be income; reviewed ones by their income.
   const revenue = db.all<Totals>(
     `SELECT CASE WHEN d.reviewed = 0 THEN ? ELSE COALESCE(NULLIF(TRIM(d.description), ''), ?) END AS label, d.reviewed = 0 AS open, COUNT(*) AS n,
@@ -220,10 +226,10 @@ export function profitAndLoss(db: Db, period: PnlPeriod, today: string, currency
   };
   const sectionOf = sectionLookup(db);
   return {
-    period,
-    ...range,
+    period: typeof range === 'string' ? range : null,
+    ...resolved,
     fiscalYearEnd: fiscalEnd,
-    heading: heading(period, range),
+    heading: heading(range, resolved),
     basis: `Unaudited · Cash basis · Amounts in ${currency}`,
     rows: statementRows(
       revenue,
