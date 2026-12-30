@@ -35,7 +35,7 @@ import type {
   PaymentTotalRow,
   PnlCategory,
   PnlCategoryUpdate,
-  PnlPeriod,
+  PnlRange,
   ProfitAndLossReport,
   Rule,
   RuleInput,
@@ -200,6 +200,8 @@ export interface PaymentQuery {
   dir?: 'asc' | 'desc';
 }
 
+const pnlQuery = (range: PnlRange) => (typeof range === 'string' ? { period: range } : { startDate: range.startDate, endDate: range.endDate });
+
 export const api = {
   config: () => request<PublicConfig>('GET', '/api/config'),
 
@@ -313,8 +315,9 @@ export const api = {
     corporate: () => request<CorporateReport>('GET', '/api/reports/corporate'),
     setCorporateRange: (r: DateRange) => request<DateRange>('PUT', '/api/reports/corporate/range', r),
     downloadCorporateCsv: () => download('/api/reports/corporate?format=csv', 'corporate-transactions.csv'),
-    profitAndLoss: (period: PnlPeriod) => request<ProfitAndLossReport>('GET', `/api/reports/profit-and-loss${qs({ period })}`),
-    downloadProfitAndLossPdf: (period: PnlPeriod) => download(`/api/reports/profit-and-loss${qs({ period, format: 'pdf' })}`, 'profit-and-loss.pdf'),
+    profitAndLoss: (range: PnlRange) => request<ProfitAndLossReport>('GET', `/api/reports/profit-and-loss${qs(pnlQuery(range))}`),
+    downloadProfitAndLossPdf: (range: PnlRange) =>
+      download(`/api/reports/profit-and-loss${qs({ ...pnlQuery(range), format: 'pdf' })}`, 'profit-and-loss.pdf'),
     setFiscalYearEnd: (r: FiscalYearEnd) => request<FiscalYearEnd>('PUT', '/api/reports/fiscal-year-end', r),
     pnlSections: () => request<PnlCategory[]>('GET', '/api/reports/pnl-sections'),
     setPnlSection: (r: PnlCategoryUpdate) => request<PnlCategory[]>('PUT', '/api/reports/pnl-sections', r),

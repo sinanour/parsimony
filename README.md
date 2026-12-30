@@ -51,8 +51,8 @@ warns when something doesn't add up. Nothing is written until you confirm.
 ![Import preview of a PDF statement, with totals, the date range and a duplicate-check warning](docs/screenshots/import-preview.png)
 
 **Reports.** Monthly spending, payment totals per year and payee, statement coverage per account, a
-business-account export for your accountant, a business profit and loss statement by fiscal or calendar
-year and quarter (with PDF export), and the Huqúqu'lláh report with its payment estimate, charts, and
+business-account export for your accountant, a business profit and loss statement by fiscal year, fiscal
+quarter or any date range (with PDF export), and the Huqúqu'lláh report with its payment estimate, charts, and
 income and expense breakdowns.
 
 ![The Huqúqu'lláh report: period, payment estimate, and income and expense charts](docs/screenshots/huquq-report.png)

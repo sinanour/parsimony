@@ -5,12 +5,15 @@ import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import ContentLayout from '@cloudscape-design/components/content-layout';
+import DateRangePicker, { type DateRangePickerProps } from '@cloudscape-design/components/date-range-picker';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
+import RadioGroup from '@cloudscape-design/components/radio-group';
 import Select from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table from '@cloudscape-design/components/table';
-import { MONTH_DAYS, MONTH_NAMES, PNL_PERIODS, UNCATEGORIZED, type FiscalYearEnd, type PnlPeriod, type PnlRow } from '../../../shared/types';
+import { dateRangeError, readPnlRange, writePnlRange } from '../../../shared/pnl-range';
+import { MONTH_DAYS, MONTH_NAMES, PNL_PERIODS, UNCATEGORIZED, type FiscalYearEnd, type PnlPeriod, type PnlRange, type PnlRow } from '../../../shared/types';
 import { api } from '../api/client';
 import { EmptyState, RouterLink } from '../components/common';
 import { useApp } from '../context/AppContext';
@@ -19,19 +22,59 @@ import { useAsync } from '../hooks/useAsync';
 import { useUrlParams } from '../hooks/useUrlParams';
 import { formatAccounting, formatMoney, pluralize } from '../utils/format';
 
-const DEFAULTS = { period: PNL_PERIODS[0] as string };
+const DEFAULTS = { period: PNL_PERIODS[0] as string, from: '', to: '' };
 
 const PERIOD_LABELS: Record<PnlPeriod, string> = {
   'current-fiscal-year': 'Current fiscal year',
   'last-fiscal-year': 'Last fiscal year',
-  'current-calendar-year': 'Current calendar year',
-  'last-calendar-year': 'Last calendar year',
   'current-fiscal-quarter': 'Current fiscal quarter',
   'last-fiscal-quarter': 'Last fiscal quarter',
-  'current-calendar-quarter': 'Current calendar quarter',
-  'last-calendar-quarter': 'Last calendar quarter',
 };
 const PERIOD_OPTIONS = PNL_PERIODS.map((value) => ({ value, label: PERIOD_LABELS[value] }));
+
+/**
+ * A fiscal period as the date range picker holds relative ranges. The key identifies it; the server works
+ * out its dates, so the length is only there because the picker requires one.
+ */
+const relativeValue = (period: PnlPeriod): DateRangePickerProps.RelativeOption => ({
+  key: period,
+  type: 'relative',
+  ...(period.endsWith('year') ? { amount: 1, unit: 'year' } : { amount: 3, unit: 'month' }),
+});
+const RELATIVE_OPTIONS = PNL_PERIODS.map(relativeValue);
+
+const periodOf = (v: DateRangePickerProps.RelativeValue | null) => PNL_PERIODS.find((p) => p === v?.key);
+
+/** The report's range: a fiscal period in relative mode, or any dates in absolute mode (SPEC G5a). */
+function RangePicker({ value, onChange }: { value: PnlRange; onChange: (r: PnlRange) => void }) {
+  return (
+    <DateRangePicker
+      value={typeof value === 'string' ? relativeValue(value) : { type: 'absolute', ...value }}
+      relativeOptions={RELATIVE_OPTIONS}
+      // The picker's own list always ends in "Custom range" (the last N days), which isn't a fiscal period.
+      renderRelativeRangeContent={(selected, setSelected) => (
+        <FormField label="Choose a period">
+          <RadioGroup value={periodOf(selected) ?? null} items={PERIOD_OPTIONS} onChange={(e) => setSelected(relativeValue(e.detail.value as PnlPeriod))} />
+        </FormField>
+      )}
+      i18nStrings={{ formatRelativeRange: (v) => PERIOD_LABELS[periodOf(v) ?? PNL_PERIODS[0]] }}
+      dateOnly
+      absoluteFormat="iso"
+      dateInputFormat="iso"
+      showClearButton={false}
+      expandToViewport
+      isValidRange={(v) => {
+        const error = v?.type === 'absolute' ? dateRangeError(v.startDate, v.endDate) : v ? null : 'Choose a period.';
+        return error ? { valid: false, errorMessage: error } : { valid: true };
+      }}
+      onChange={(e) => {
+        const v = e.detail.value;
+        if (v?.type === 'absolute') onChange({ startDate: v.startDate, endDate: v.endDate });
+        else onChange(periodOf(v) ?? PNL_PERIODS[0]);
+      }}
+    />
+  );
+}
 
 const MONTH_OPTIONS = MONTH_NAMES.map((label, i) => ({ value: String(i + 1), label }));
 
@@ -91,13 +134,14 @@ export default function ProfitAndLossPage() {
   const { notify, notifyError } = useApp();
   const { canEdit } = useAuth();
   const [p, setP] = useUrlParams(DEFAULTS);
-  const period = PNL_PERIODS.find((x) => x === p.period) ?? PNL_PERIODS[0];
-  const report = useAsync(() => api.reports.profitAndLoss(period), [period]);
+  const range = readPnlRange(p);
+  // The key captures all of the range, so the report is loaded again exactly when it changes.
+  const report = useAsync(() => api.reports.profitAndLoss(range), [JSON.stringify(range)]);
   const navigate = useNavigate();
   const [exporting, setExporting] = useState(false);
 
   const r = report.error ? undefined : report.data;
-  const range = r ? `&from=${r.startDate}&to=${r.endDate}` : '';
+  const linkDates = r ? `&from=${r.startDate}&to=${r.endDate}` : '';
 
   const saveFiscalYearEnd = async (end: FiscalYearEnd) => {
     try {
@@ -112,7 +156,7 @@ export default function ProfitAndLossPage() {
   const exportPdf = async () => {
     setExporting(true);
     try {
-      await api.reports.downloadProfitAndLossPdf(period);
+      await api.reports.downloadProfitAndLossPdf(range);
     } catch (e) {
       notifyError(e, 'Export failed');
     } finally {
@@ -140,11 +184,7 @@ export default function ProfitAndLossPage() {
         <Container>
           <SpaceBetween direction="horizontal" size="l" alignItems="end">
             <FormField label="Period">
-              <Select
-                selectedOption={{ value: period, label: PERIOD_LABELS[period] }}
-                options={PERIOD_OPTIONS}
-                onChange={(e) => setP({ period: e.detail.selectedOption.value })}
-              />
+              <RangePicker value={range} onChange={(v) => setP(writePnlRange(v))} />
             </FormField>
             {/* Keyed by the saved value, so a change made elsewhere resets the fields. */}
             {report.data && (
@@ -168,13 +208,13 @@ export default function ProfitAndLossPage() {
             The result may change once they are classified. Until then, they count in full:
             {r.unreviewedDeposits.count > 0 && (
               <div>
-                <RouterLink href={`/deposits?scope=corporate&reviewed=unreviewed${range}`}>{pluralize(r.unreviewedDeposits.count, 'unreviewed deposit')}</RouterLink>,{' '}
+                <RouterLink href={`/deposits?scope=corporate&reviewed=unreviewed${linkDates}`}>{pluralize(r.unreviewedDeposits.count, 'unreviewed deposit')}</RouterLink>,{' '}
                 {formatMoney(r.unreviewedDeposits.total)}
               </div>
             )}
             {r.uncategorizedExpenses.count > 0 && (
               <div>
-                <RouterLink href={`/expenses?scope=corporate&category=${UNCATEGORIZED}${range}`}>
+                <RouterLink href={`/expenses?scope=corporate&category=${UNCATEGORIZED}${linkDates}`}>
                   {pluralize(r.uncategorizedExpenses.count, 'uncategorized expense')}
                 </RouterLink>
                 , {formatMoney(r.uncategorizedExpenses.total)}
