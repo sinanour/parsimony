@@ -92,7 +92,8 @@ function heading(range: PnlRange, { startDate, endDate, inProgress }: ResolvedPe
 // ---------- sections ----------
 
 const SECTION_NAMES: [PnlSection, RegExp][] = [
-  ['costOfGoodsSold', /^(cogs|cost of (goods|sales|revenues?|services?))\b/],
+  ['costOfGoodsSold', /^(cogs|cost of (goods|sales|revenues?))\b/],
+  ['costOfServices', /^cost of services?\b/],
   ['other', /^((bank|credit card|loan|mortgage) )?interest( (expense|charges?|paid|payments?))?$|^non ?operating\b/],
   ['incomeTax', /^((federal|provincial|state|corporate) )*(income|corporate|corporation) tax(es)?( (expense|instalments?|installments?|payments?))?$/],
 ];
@@ -175,11 +176,10 @@ export function statementRows(revenue: PnlLine[], expenses: PnlExpenseLine[]): P
   const expenseSection = (s: PnlSection, lines = of(s)) => section(PNL_SECTION_LABELS[s], `Total ${PNL_SECTION_LABELS[s].toLowerCase()}`, lines);
 
   let balance = section('Revenue', 'Total revenue', revenue);
-  const costs = of('costOfGoodsSold');
-  if (costs.length) {
-    balance -= expenseSection('costOfGoodsSold', costs);
-    result('Gross profit', 'Gross loss', balance);
-  }
+  // The direct costs, of goods and of services, come off revenue to give the gross profit.
+  const direct = (['costOfGoodsSold', 'costOfServices'] as const).filter((s) => of(s).length);
+  for (const s of direct) balance -= expenseSection(s);
+  if (direct.length) result('Gross profit', 'Gross loss', balance);
   balance -= expenseSection('operating');
   result('Operating income', 'Operating loss', balance);
   const other = of('other');

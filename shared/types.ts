@@ -628,10 +628,11 @@ export const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'Jun
 export const MONTH_DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 /** The sections of the profit and loss statement an expense category can be in, in the statement's order. */
-export const PNL_SECTIONS = ['costOfGoodsSold', 'operating', 'other', 'incomeTax'] as const;
+export const PNL_SECTIONS = ['costOfGoodsSold', 'costOfServices', 'operating', 'other', 'incomeTax'] as const;
 export type PnlSection = (typeof PNL_SECTIONS)[number];
 export const PNL_SECTION_LABELS: Record<PnlSection, string> = {
   costOfGoodsSold: 'Cost of goods sold',
+  costOfServices: 'Cost of services rendered',
   operating: 'Operating expenses',
   other: 'Other expenses',
   incomeTax: 'Income tax expense',
