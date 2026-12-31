@@ -407,11 +407,15 @@ per record type for the whole statement (the distinct keys are passed as a JSON 
 * `011_profit_and_loss.sql` — `fiscal_year`, a single row holding the month and day the business fiscal year
   ends (a null day is the month's last; December to begin with), and `pnl_category_section`, the section chosen
   for a corporate expense category.
+* `012_cost_of_services.sql` — rebuilds `pnl_category_section`, keeping its rows, to allow the section
+  `costOfServices`.
 
 New migrations are new files; applied files are never edited. Rolling back a deployment doesn't undo
 migrations, so migrations must stay additive: older code must keep working on the newer schema. The one
 exception is 010: code from before it would read the converted formats as literal text and find no dates.
 To roll back past it, restore the backup the server takes before applying migrations (`BACKUP_DIR`).
+After rolling back past 012, move any category out of *Cost of services rendered* first, or restore that
+backup: earlier code doesn't know the section and would leave its expenses off the profit and loss report.
 
 ### 2.8 Profit and loss
 

@@ -5,12 +5,12 @@ import path from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { Db } from '../src/db';
-import { migrate } from '../src/migrations';
+import { listMigrations, migrate } from '../src/migrations';
 import { localToday } from '../src/routes/common';
 import { automaticSection, fiscalYearEnd, pnlCategories, profitAndLoss, resolvePeriod, resolveRange, setFiscalYearEnd, setPnlSection, statementRows } from '../src/services/profit-and-loss';
 import { amountFormatter, printable, profitAndLossPdf } from '../src/services/profit-and-loss-pdf';
 import { extractPdfPages } from '../src/services/statements/pdf-text';
-import { MONTH_DAYS, PNL_PERIODS, type PnlPeriod, type PnlRange, type PnlRow, type ProfitAndLossReport } from '../../shared/types';
+import { MONTH_DAYS, PNL_PERIODS, PNL_SECTIONS, type PnlPeriod, type PnlRange, type PnlRow, type ProfitAndLossReport } from '../../shared/types';
 import { ADMIN, startApp, type TestApp } from './helpers';
 
 const brief = (rows: PnlRow[]) => rows.map((r) => (r.amount === null ? r.label : `${r.label}: ${r.amount}`));
@@ -122,7 +122,8 @@ describe('periods', () => {
 describe('sections', () => {
   test('without a choice, categories go to a section by name', () => {
     const cases: Record<string, string[]> = {
-      costOfGoodsSold: ['Cost of Goods Sold', 'COGS - Materials', 'cost of sales', 'Cost of services: hosting'],
+      costOfGoodsSold: ['Cost of Goods Sold', 'COGS - Materials', 'cost of sales', 'Cost of revenue'],
+      costOfServices: ['Cost of Services Rendered', 'cost of services', 'Cost of service - subcontractors', 'Cost of services: hosting'],
       other: ['Interest', 'Interest Expense', 'Bank interest', 'Credit-card interest charges', 'Non-operating losses'],
       incomeTax: ['Income Tax', 'income taxes', 'Federal income tax', 'Corporate Tax', 'Corporation tax payment', 'Corporate income tax instalments'],
       operating: ['Office Supplies', 'Uncategorized', 'Property Tax', 'Payroll Tax', 'Sales tax', 'Income tax preparation', 'Interesting books', 'Cogswell Rent', 'Huquq', '3rd Party', 'Cost'],
@@ -165,6 +166,28 @@ describe('statement layout', () => {
       'Total income tax expense: 40',
       'Net income: 424.5',
     ]);
+  });
+
+  test('cost of services reduces revenue to gross profit, alone or with cost of goods sold', () => {
+    const revenue = [{ label: 'Deposits', amount: 1000 }];
+    const services = { label: 'Contractors', amount: 250.5, section: 'costOfServices' as const };
+    const goods = { label: 'Materials', amount: 100, section: 'costOfGoodsSold' as const };
+    const upToGross = (expenses: Parameters<typeof statementRows>[1]) => {
+      const rows = brief(statementRows(revenue, expenses));
+      return rows.slice(3, rows.indexOf('Operating expenses'));
+    };
+    assert.deepEqual(upToGross([services]), ['Cost of services rendered', 'Contractors: 250.5', 'Total cost of services rendered: 250.5', 'Gross profit: 749.5']);
+    assert.deepEqual(upToGross([services, goods]), [
+      'Cost of goods sold',
+      'Materials: 100',
+      'Total cost of goods sold: 100',
+      'Cost of services rendered',
+      'Contractors: 250.5',
+      'Total cost of services rendered: 250.5',
+      'Gross profit: 649.5',
+    ]);
+    assert.equal(amountOf(statementRows(revenue, [services, goods]), 'Net income'), 649.5);
+    assert.equal(amountOf(statementRows(revenue, [{ ...services, amount: 1200 }]), 'Gross loss'), -200);
   });
 
   test('sections without lines are left out, except revenue and operating expenses', () => {
@@ -582,6 +605,10 @@ describe('API', () => {
     for (const body of [{ categories: [], section: 'other' }, { categories: [category], section: 'revenue' }, { categories: [category] }, { categories: ['Groceries'], section: 'other' }]) {
       assert.equal((await put(body)).status, 400, JSON.stringify(body));
     }
+    for (const section of PNL_SECTIONS) {
+      const moved = await put({ categories: [category], section });
+      assert.equal(moved.data.find((c: any) => c.category === category)?.section, section);
+    }
     const res = await put({ categories: [category], section: 'costOfGoodsSold' });
     assert.equal(res.status, 200);
     const mine = res.data.find((c: any) => c.category === category);
@@ -623,5 +650,32 @@ describe('API', () => {
     assert.ok(json.includes('8642097'));
     assert.ok((await text(reader)).includes('8,642,097.00'));
     assert.ok((await text(admin)).includes('Card 4505123456789012'));
+  });
+});
+
+describe('migration 012', () => {
+  test('keeps the sections already chosen and the fiscal year end, and allows the new section', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'parsimony-pnl-012-'));
+    const db = new Db(path.join(dir, 'db.sqlite'));
+    // A database as version 3.1 leaves it.
+    migrate(db);
+    const old = listMigrations().find((m) => m.id === '011_profit_and_loss')!;
+    db.raw.exec('DROP TABLE pnl_category_section; DROP TABLE fiscal_year');
+    db.raw.exec(fs.readFileSync(old.file!, 'utf8'));
+    db.run("DELETE FROM schema_migrations WHERE id >= '012'");
+    const add = (category: string, section: string) => db.run('INSERT INTO pnl_category_section (category, section) VALUES (?, ?)', [category, section]);
+    add('Materials', 'costOfGoodsSold');
+    add('Rent', 'operating');
+    assert.throws(() => add('Contractors', 'costOfServices'));
+    setFiscalYearEnd(db, { month: 4, day: 5 });
+
+    assert.deepEqual(migrate(db), ['012_cost_of_services']);
+    assert.deepEqual(pnlCategories(db).map((c) => [c.category, c.section]), [['Materials', 'costOfGoodsSold'], ['Rent', 'operating']]);
+    assert.deepEqual(fiscalYearEnd(db), { month: 4, day: 5 });
+    add('Contractors', 'costOfServices');
+    assert.throws(() => add('Other', 'nonsense'));
+    assert.throws(() => add('Rent', 'other'));
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 });
