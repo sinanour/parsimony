@@ -192,7 +192,8 @@ npm run build:installer      # → build/installer/parsimony-<version>-<os>-<arc
 Pushing a version tag (`git tag v1.2.3 && git push origin v1.2.3`) runs
 [.github/workflows/release.yml](.github/workflows/release.yml). It builds and smoke-tests the binary
 on each platform, packages it as that platform's installer, then attaches the installers and a
-`SHA256SUMS.txt` file to that tag's GitHub release.
+`SHA256SUMS.txt` file to that tag's GitHub release. The same tag also deploys that version to Fly.io (see
+[Deploying from GitHub](deployment/README.md#deploying-from-github)).
 
 ## Configuration
 

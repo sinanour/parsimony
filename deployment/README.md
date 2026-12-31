@@ -255,8 +255,15 @@ Fly snapshots volumes daily. Off-site backups are still worth setting up.
 
 #### Deploying from GitHub
 
-[`.github/workflows/fly.yml`](../.github/workflows/fly.yml) tests `main` and deploys it to an app that already
-exists. It only runs by hand: *Actions → Deploy to Fly.io → Run workflow*. To set it up:
+[`.github/workflows/fly.yml`](../.github/workflows/fly.yml) tests the code and deploys it to an app that already
+exists. It runs in two ways:
+
+- **On a release:** pushing a version tag (`v1.2.3`) deploys the tagged commit, which must be on `main`. The
+  installers are built by a separate workflow, so neither waits for the other or stops if the other fails.
+- **By hand:** *Actions → Deploy to Fly.io → Run workflow* deploys the latest `main`.
+
+Tagging a commit older than the one that is live, or re-running an old tag's workflow, puts that older code
+on the server. To set it up:
 
 1. Create a token that can manage this app and nothing else:
    `fly tokens create deploy --app <app> --name github-actions --expiry 8760h` (a year).

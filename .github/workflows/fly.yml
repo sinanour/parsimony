@@ -1,9 +1,12 @@
-# Tests main, then deploys it to an existing Fly.io Machines app. Only runs by hand (workflow_dispatch).
+# Tests the code, then deploys it to an existing Fly.io Machines app: the tagged commit when a version tag (v1.2.3)
+# is pushed, alongside release.yml, or main when run by hand (workflow_dispatch).
 # Needs the repository secret FLY_API_TOKEN (a deploy token for that app alone) and the repository variable
 # FLY_APP (its name). The app's settings, database and backups stay as they are. See deployment/README.md.
 name: Deploy to Fly.io
 
 on:
+  push:
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -18,13 +21,20 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - name: Check that this is main
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # The check below needs main's history.
+      - name: Check that this is main, or a release tag on it
         run: |
-          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
-            echo "::error::Only main is deployed; run this workflow from main."
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            if ! git merge-base --is-ancestor HEAD origin/main; then
+              echo "::error::$GITHUB_REF_NAME is not on main, so it was not deployed."
+              exit 1
+            fi
+          elif [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::Only main is deployed by hand; run this workflow from main."
             exit 1
           fi
-      - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
           node-version: 24
