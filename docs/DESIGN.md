@@ -285,7 +285,8 @@ user pick a format and parses the file again with `formatIdx`, which bypasses th
   reads any statement with it and holds nothing bank-specific. `pdf-text.ts` first rebuilds the text grid:
   pdfjs text runs are grouped into lines with pdfminer's rules (line overlap 0.5, char margin 2.0, word
   margin 0.1), placed into cells by the layout's tab stops (odd/even pages) and into rows by snapping the
-  line bottom to a band of `rowSnap` points; text that isn't upright is ignored. The strip characters are
+  line bottom to a band of `rowSnap` points; text that isn't upright is ignored. A font that states no descent
+  (Type 3 fonts, which some banks' statements use throughout) counts as 0, as in pdfminer. The strip characters are
   removed, then each row in turn may (each row keeps the box around its text, in points from the page's
   top-left corner, and the rows that gave the period or a field are reported, for the editor's page preview):
   1. split leading dates back out of the description (`splitMergedDates`; the pattern is built from the
