@@ -1,13 +1,42 @@
 /** A text item drawn in Helvetica: x, y (baseline, points from the bottom-left), font size, text, and an optional rotation matrix [a, b, c, d]. */
 export type PdfText = [x: number, y: number, size: number, text: string, matrix?: [number, number, number, number]];
 
+/**
+ * How a fixture's text is drawn. `type3`: glyphs drawn by the PDF itself, in a font with an empty bounding box and
+ * no font descriptor, so no ascent or descent, as some banks' statement software writes them (ASCII text only).
+ */
+export type PdfFont = 'helvetica' | 'type3';
+
+const HELVETICA = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
+
+/** A Type 3 font (object 3) for printable ASCII, each glyph half an em wide, and the objects it needs (from `first`). */
+function type3Font(first: number): { font: string; objs: string[] } {
+  const codes = Array.from({ length: 95 }, (_, i) => 32 + i);
+  const stream = (data: string) => `<< /Length ${data.length} >>\nstream\n${data}\nendstream`;
+  const toUnicode = [
+    '/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Ascii def /CMapType 2 def',
+    '1 begincodespacerange <00> <FF> endcodespacerange',
+    '1 beginbfrange <20> <7E> <0020> endbfrange',
+    'endcmap CMapName currentdict /CMap defineresource pop end end',
+  ].join('\n');
+  return {
+    font:
+      '<< /Type /Font /Subtype /Type3 /FontBBox [0 0 0 0] /FontMatrix [0.01 0 0 0.01 0 0] /Resources << >> ' +
+      `/FirstChar 32 /LastChar 126 /Widths [${codes.map(() => 50).join(' ')}] ` +
+      `/Encoding << /Type /Encoding /Differences [32 ${codes.map((c) => `/c${c}`).join(' ')}] >> ` +
+      `/CharProcs << ${codes.map((c) => `/c${c} ${first} 0 R`).join(' ')} >> /ToUnicode ${first + 1} 0 R >>`,
+    objs: [stream('50 0 0 0 40 70 d1 0 0 40 70 re f'), stream(toUnicode)],
+  };
+}
+
 /** Builds a minimal PDF with one page (612×792 pt) per entry, for statement-parser tests. */
-export function buildPdf(pages: PdfText[][]): Buffer {
+export function buildPdf(pages: PdfText[][], font: PdfFont = 'helvetica'): Buffer {
+  const type3 = font === 'type3' ? type3Font(4 + 2 * pages.length) : null;
   const esc = (s: string) => s.replace(/[\\()]/g, (c) => `\\${c}`);
   const objs: string[] = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     `<< /Type /Pages /Kids [${pages.map((_, i) => `${4 + 2 * i} 0 R`).join(' ')}] /Count ${pages.length} >>`,
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+    type3?.font ?? HELVETICA,
   ];
   pages.forEach((items, i) => {
     const content = items
@@ -16,6 +45,7 @@ export function buildPdf(pages: PdfText[][]): Buffer {
     objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + 2 * i} 0 R >>`);
     objs.push(`<< /Length ${Buffer.byteLength(content, 'latin1')} >>\nstream\n${content}endstream`);
   });
+  objs.push(...(type3?.objs ?? []));
   let out = '%PDF-1.4\n';
   const offsets = objs.map((o, i) => {
     const at = Buffer.byteLength(out, 'latin1');

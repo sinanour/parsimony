@@ -108,6 +108,33 @@ export function readPeriod(p: PdfPeriodSpec, match: RegExpExecArray): StatementP
   return start ? { start, end } : null;
 }
 
+/** The grid sometimes splits the period mid-word, so a row is tried with its cells joined both ways. */
+const periodTexts = (cells: string[]): string[] => {
+  const values = cells.filter(Boolean);
+  return [' ', ''].map((sep) => values.join(sep).replace(/\s+/g, ' ').slice(0, MAX_MATCH_TEXT));
+};
+
+/**
+ * For a layout that looks for two dates: the date after its prefix on the first row that has just the one there,
+ * which means that the statement only prints its end date. Null when there is none, or when another date follows
+ * (then it is the separator that is wrong).
+ */
+function loneEndDate(p: PdfPeriodSpec, rows: { cells: string[] }[]): CalendarDate | null {
+  // Without a prefix any date in the statement would do.
+  if (p.separator === null || !p.prefix.trim()) return null;
+  const endOnly: PdfPeriodSpec = { ...p, separator: null };
+  const re = periodPattern(endOnly);
+  const date = new RegExp(dateSource(p.dateFormat), 'i');
+  for (const { cells } of rows) {
+    for (const text of periodTexts(cells)) {
+      const m = re.exec(text);
+      const found = m && !date.test(text.slice(m.index + m[0].length)) ? readPeriod(endOnly, m) : null;
+      if (found) return found.end;
+    }
+  }
+  return null;
+}
+
 /** "<date> <date> … <description>" in one cell: as many dates as there are columns before the description. */
 function mergedDatesPattern(format: string, dateCells: number): RegExp {
   const date = `(${dateSource(format)})`;
@@ -400,10 +427,9 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
     }
 
     if (spec.period && periodRe && !period) {
-      // The grid sometimes splits the period mid-word, so try the cells joined both ways.
       let matched = false;
-      for (const sep of [' ', '']) {
-        const m = periodRe.exec(values.join(sep).replace(/\s+/g, ' ').slice(0, MAX_MATCH_TEXT));
+      for (const text of periodTexts(row)) {
+        const m = periodRe.exec(text);
         if (!m) continue;
         matched = true;
         period = readPeriod(spec.period, m);
@@ -473,6 +499,14 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
   }
 
   flush();
+  if (spec.period && !period) {
+    const end = loneEndDate(spec.period, grid);
+    if (end) {
+      warnings.push(
+        `${fileName}: only one date (${isoDate(end)}) follows “${spec.period.prefix.trim()}”, but the layout looks for a start and an end date with “${spec.period.separator}” between them. If the statement only prints its end date, choose “Only the end date” in the layout’s statement period.`,
+      );
+    }
+  }
   if (sectionRe) {
     closeSection();
     if (statementFields === null) {

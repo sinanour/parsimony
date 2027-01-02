@@ -155,7 +155,9 @@ export async function extractPdfPages(data: Uint8Array): Promise<PdfPage[]> {
         const [a, b, c, d, e, f] = multiply(t.transform as Matrix, ctm);
         if (!(a * d > 0 && b * c <= 0)) continue;
         const size = Math.abs(d);
-        const descent = (content.styles[t.fontName]?.descent ?? 0) * size;
+        // NaN, not undefined, for a font that doesn't state its descent (Type 3 fonts have no font descriptor).
+        // pdfminer takes 0 then; left as NaN, every line of the page would land in the same row.
+        const descent = (content.styles[t.fontName]?.descent || 0) * size;
         const chars = [...t.str].length;
         runs.push({ text: t.str, x0: e, x1: e + t.width, y0: f + descent, y1: f + descent + size, charWidth: t.width / chars, size });
       }
