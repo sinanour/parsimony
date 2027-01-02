@@ -17,7 +17,7 @@ import { isoDate, pyFloat } from './python-compat';
  *  3. Search: a few row-band heights are tried with the real engine, keeping the one that reads the most
  *     transactions.
  *  4. Fields: the account number from an "account number" label, and totals whose value equals the sum of the
- *     transactions found (checked again with the engine, in every sample).
+ *     transactions found (checked again with the engine, in every sample), on one line for both or on their own.
  *
  * Whatever couldn't be inferred, or was guessed, is reported in `notes`.
  */
@@ -731,7 +731,42 @@ function findAccountSections(spec: PdfLayoutSpec, samples: AnalysisSample[]): Pd
   return null;
 }
 
+/**
+ * A line with both totals, in the debit and credit columns ("Closing totals 1,565.00 4,227.23"). Left alone it reads
+ * as a transaction and doubles the sums, so each candidate is tried with the engine, which leaves it out. Kept only
+ * if both totals then match the transactions in every sample that has the line, and some sample has it.
+ */
+function findTotalsLineRule(spec: PdfLayoutSpec, samples: AnalysisSample[]): PdfFieldRule | null {
+  const a = spec.transactions.amounts;
+  if (a.style !== 'split') return null;
+  const stems = new Map<string, number>();
+  for (const s of samples) {
+    const { grid, transactions } = applyLayout(spec, s.pages, s.fileName).detail;
+    const labels = grid
+      .filter(({ cells }) => [a.debitColumn, a.creditColumn].every((c) => pyFloat(cells[c] ?? '') !== null))
+      .map(({ cells }) => cells.slice(0, Math.min(a.debitColumn, a.creditColumn)).filter(Boolean).at(-1) ?? '');
+    // As a transaction, its date has been split from a label they shared a cell with.
+    labels.push(...transactions.filter((t) => t.debit && t.credit).map((t) => t.description));
+    for (const stem of new Set(labels.map(labelStem))) {
+      if (/[a-z]{3}/.test(stem)) stems.set(stem, (stems.get(stem) ?? 0) + 1);
+    }
+  }
+  for (const [stem] of [...stems].sort((x, y) => y[1] - x[1])) {
+    const rule: PdfFieldRule = { field: 'totals', labels: [stem], match: 'startsWith', labelSource: 'previousCell', caseSensitive: false, ignoreSign: true, combine: 'set' };
+    const trial = { ...spec, fields: [...spec.fields, rule] };
+    const results = samples.map((s) => applyLayout(trial, s.pages, s.fileName));
+    const reconciled = results.every((r) => !r.warnings.some((w) => w.includes(', but the transactions found add up to')));
+    if (reconciled && results.some((r) => r.detail.transactions.length > 0 && r.detail.highlights.some((h) => h.role === 'totalDebits'))) return rule;
+  }
+  return null;
+}
+
 function findTotalRules(spec: PdfLayoutSpec, samples: AnalysisSample[], notes: string[]): PdfFieldRule[] {
+  const line = findTotalsLineRule(spec, samples);
+  if (line) {
+    notes.push(`The line “${line.labels[0]}” lists the total debits and credits together. It is checked against the transactions, and isn’t read as one.`);
+    return [line];
+  }
   const rules: PdfFieldRule[] = [];
   for (const field of ['totalDebits', 'totalCredits'] as const) {
     // Candidate labels: in each sample, the label next to a value equal to the sum of its debits (or credits).

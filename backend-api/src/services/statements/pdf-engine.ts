@@ -12,7 +12,7 @@ import { isoDate, pyFloat, splitlines } from './python-compat';
  *
  * Pipeline: the page text is cut into a grid of cells by the layout's tab stops (pdf-text.ts), the strip
  * characters are removed, then each row in turn may: split leading dates back out of the description, start
- * a new day, set a statement field (account number, totals), carry the statement period, date a transaction,
+ * a new day, set a statement field (account number, totals; a line with both totals is then done), carry the statement period, date a transaction,
  * and complete one once its amount is seen. Completed transactions become rows for the card or bank row
  * parser (parsers.ts), and are reconciled against the totals the layout reads.
  */
@@ -208,7 +208,9 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
   const t = spec.transactions;
   const warnings: string[] = [];
   const grid = layoutRows(spec, pages);
-  const has = (f: PdfFieldName) => spec.fields.some((r) => r.field === f);
+  const has = (f: PdfFieldName) => spec.fields.some((r) => r.field === f || (r.field === 'totals' && f !== 'accountNumber'));
+  /** Rules for a line with both totals, which need the layout's debit and credit columns (validated on save). */
+  const totalsRules = spec.transactions.amounts.style === 'split' ? spec.fields.filter((r) => r.field === 'totals') : [];
   /** Account sections (bank statements only): a cell in this format starts an account's section. */
   const sectionRe = spec.kind === 'bank' && spec.accountSections ? accountNumberPattern(spec.accountSections.numberFormat) : null;
   // Bank rows need their account number: transactions are read once it is known.
@@ -292,6 +294,55 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
       creditText: signed < 0 ? String(-signed) : '',
       signedText: a.positive === 'debit' && !amountFormat ? cell(a.column) : String(signed),
     };
+  };
+
+  /** Sets a total, or adds to it, as its rule says. `n` is null when the value couldn't be read. */
+  const applyTotal = (rule: PdfFieldRule, field: 'totalDebits' | 'totalCredits', n: number | null, row: number, label: string, value: string) => {
+    const current = fields[field];
+    if (rule.combine === 'set') {
+      if (current === null) {
+        fields[field] = n;
+        if (n !== null) highlight(row, field);
+      }
+    } else if (current !== null) {
+      if (n === null) warnings.push(`${fileName}: couldn't read the statement's ${label.trim().toLowerCase()} total ("${value.trim()}").`);
+      else {
+        fields[field] = round2(current + n);
+        highlight(row, field);
+      }
+    }
+  };
+
+  /**
+   * Reads a line with both totals. True when the row has such a rule's label: it is then no transaction, whether
+   * or not its totals were needed (a line repeated on every page) or could be read.
+   */
+  const readTotalsLine = (row: string[], index: number): boolean => {
+    const a = t.amounts;
+    if (a.style !== 'split' || !totalsRules.length) return false;
+    const cells = { totalDebits: row[a.debitColumn] ?? '', totalCredits: row[a.creditColumn] ?? '' };
+    const first = Math.min(...[a.debitColumn, a.creditColumn].filter((c) => row[c]), row.length);
+    const before = row.slice(0, first).filter(Boolean);
+    let matched = false;
+    for (const rule of totalsRules) {
+      const label = (rule.labelSource === 'previousCell' ? before.at(-1) : before.join('')) ?? '';
+      if (!label || !labelMatches(rule, label.slice(0, MAX_MATCH_TEXT))) continue;
+      matched = true;
+      const read = (value: string): number | null => {
+        const n = amountIn(value) ?? pyFloat(rule.ignoreSign ? value.replace(/[+-]/g, '') : value);
+        return n !== null && rule.ignoreSign ? Math.abs(n) : n;
+      };
+      const values = { totalDebits: read(cells.totalDebits), totalCredits: read(cells.totalCredits) };
+      // No amounts at all: just the label (a heading), which has no totals to give.
+      if (values.totalDebits === null && values.totalCredits === null) continue;
+      for (const field of ['totalDebits', 'totalCredits'] as const) {
+        // A total left blank next to the other one is zero.
+        applyTotal(rule, field, cells[field].trim() ? values[field] : 0, index, label, cells[field]);
+        // Shown even when an earlier line gave the totals: this one is left out of the transactions all the same.
+        highlight(index, field);
+      }
+    }
+    return matched;
   };
 
   /**
@@ -396,10 +447,22 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
     // Anything in the date column (a new day's first transaction, or a table header) ends held description lines.
     if (t.rowStyle === 'dayGroups' && cell(t.dateColumn)) pending = [];
 
+    if (readTotalsLine(row, index)) {
+      // It ends whatever was being read, and is nothing else. (A day's transactions may go on after a subtotal.)
+      flush();
+      pending = [];
+      if (t.rowStyle === 'everyRow') {
+        txDate = null;
+        description = null;
+      }
+      continue;
+    }
+
     const values = row.filter(Boolean);
     if (values.length >= 2) {
       const value = values.at(-1)!;
       for (const rule of spec.fields) {
+        if (rule.field === 'totals') continue;
         const label = rule.labelSource === 'previousCell' ? values.at(-2)! : values.slice(0, -1).join('');
         if (!labelMatches(rule, label.slice(0, MAX_MATCH_TEXT))) continue;
         if (rule.field === 'accountNumber') {
@@ -410,19 +473,7 @@ export function applyLayout(spec: PdfLayoutSpec, pages: PdfPage[], fileName: str
           continue;
         }
         const n = pyFloat(rule.ignoreSign ? value.replace(/[+-]/g, '') : value);
-        const current = fields[rule.field];
-        if (rule.combine === 'set') {
-          if (current === null) {
-            fields[rule.field] = n;
-            if (n !== null) highlight(index, rule.field);
-          }
-        } else if (current !== null) {
-          if (n === null) warnings.push(`${fileName}: couldn't read the statement's ${label.trim().toLowerCase()} total ("${value.trim()}").`);
-          else {
-            fields[rule.field] = round2(current + n);
-            highlight(index, rule.field);
-          }
-        }
+        applyTotal(rule, rule.field, n, index, label, value);
       }
     }
 

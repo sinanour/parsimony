@@ -39,7 +39,7 @@ const text = (min: number) =>
 
 const fieldRule = z
   .object({
-    field: z.enum(['accountNumber', 'totalDebits', 'totalCredits']),
+    field: z.enum(['accountNumber', 'totalDebits', 'totalCredits', 'totals']),
     // Label texts are compared as written (a trailing space can matter: "total deposits ").
     labels: z.array(text(1)).min(1, 'Add at least one label').max(LAYOUT_LIMITS.labels),
     match: z.enum(['startsWith', 'endsWith', 'equals', 'contains']),
@@ -129,6 +129,11 @@ const specSchema = z
       issue(['transactions', 'descriptionAfterAmount'], 'Only for statements where every transaction has its own date');
     }
     if (t.splitMergedDates && t.dateColumn >= t.descriptionColumn) issue(['transactions', 'splitMergedDates'], 'Needs the date column before the description');
+    if (t.amounts.style !== 'split') {
+      s.fields.forEach((f, i) => {
+        if (f.field === 'totals') issue(['fields', i, 'field'], 'Needs separate debit and credit columns, which the two totals are read from');
+      });
+    }
     if (s.accountSections && s.kind !== 'bank') issue(['accountSections'], 'Only bank statements can hold several accounts');
   });
 

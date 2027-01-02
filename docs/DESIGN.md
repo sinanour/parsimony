@@ -293,7 +293,10 @@ user pick a format and parses the file again with `formatIdx`, which bypasses th
      transaction date format, one date per cell before the description);
   2. clear held description lines (`dayGroups`: anything in the date column);
   3. set statement fields: the last non-empty cell is the value, the label is the cell before it or all
-     cells before it joined; `set` rules take the first readable match, `add` rules add to a set value;
+     cells before it joined; `set` rules take the first readable match, `add` rules add to a set value.
+     `totals` rules (a line with both totals) are tried first: the values are the debit and credit cells, the
+     label comes before the first of them, and a row with the label is then done, so it can't be dated or
+     completed as a transaction (it flushes an open one, and clears held lines and, for `everyRow`, the date);
   4. carry the statement period (`<prefix> <start> <separator> <end>`, or `<prefix> <end>` when the
      separator is null), tried with the cells joined by a space and then by nothing; the row is then skipped;
   5. date a transaction: without a year in the format, the period's end year, then its start year,
@@ -344,6 +347,8 @@ user pick a format and parses the file again with `formatIdx`, which bypasses th
   parity with too few transactions gets the other's stops shifted by the difference in where dates start.
   Descriptions continue below the amount when most description-only lines between a transaction's amount and the next date have words (reference numbers don't count). The description column's start is measured on every line of the transaction region, since statements that print each date and description as one run only show it on the lines below. The row band is chosen by running the engine with a few heights; totals are proposed only when their
   value equals the sum of the transactions found, and are kept only if they reconcile in every sample.
+  A row with amounts in both the debit and credit columns is tried as a `totals` rule first: read as a
+  transaction it would double the sums, so it is judged by the engine with the rule in place.
 
 **Accounts.** The account the user chose applies to every row. Otherwise card statements use the
 account whose `statement_file_pattern` occurs in the file name (longest wins), and bank statements route

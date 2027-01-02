@@ -298,6 +298,9 @@ screen the settings come first and the sample below them. Every part of the layo
   number format in Microsoft Excel's codes then says how, e.g. `0.00;0.00 "CR"` for credits marked "CR" or
   `#,##0.00;(#,##0.00)` for negatives in parentheses. The ⓘ button next to the field explains the codes.
 * **Statement fields**: label rules that read the account number and the total debits and credits.
+  If the statement lists both totals on one line (`Nov 18  Closing totals  1,565.00  4,227.23`), choose *Total
+  debits and credits (one line)* and enter its label (`Closing totals`). The totals are read from the debit and
+  credit columns and checked against the transactions, and the line itself is never imported as one.
 * **Accounts**: for statements that hold several accounts (chequing, savings, a child's account…), each
   under its own account number, the format of that number, e.g. `############ (###)` (`#` is a digit).
   Each account's transactions are imported to the account with that number, and each section's totals are
