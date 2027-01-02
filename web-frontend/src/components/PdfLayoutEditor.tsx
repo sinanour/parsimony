@@ -26,6 +26,7 @@ import Toggle from "@cloudscape-design/components/toggle";
 import type {
   PdfFieldName,
   PdfFieldRule,
+  PdfFieldRuleTarget,
   PdfLayout,
   PdfLayoutInput,
   PdfLayoutSpec,
@@ -85,6 +86,18 @@ const FIELD_NAMES: PdfFieldName[] = [
   "totalDebits",
   "totalCredits",
 ];
+/** What a field rule can read: a field, or both totals from one line. */
+const TARGET_LABELS: Record<PdfFieldRuleTarget, string> = {
+  ...FIELD_LABELS,
+  totals: "Total debits and credits (one line)",
+};
+const TARGET_DESCRIPTIONS: Partial<Record<PdfFieldRuleTarget, string>> = {
+  totals:
+    "Read from the debit and credit columns; the line isn't a transaction",
+};
+const TARGET_NAMES: PdfFieldRuleTarget[] = [...FIELD_NAMES, "totals"];
+const TOTALS_NEED_SPLIT =
+  "Needs separate debit and credit columns, which the two totals are read from";
 const MATCH_LABELS: Record<PdfFieldRule["match"], string> = {
   startsWith: "Starts with",
   endsWith: "Ends with",
@@ -145,7 +158,7 @@ export function columnRoles(spec: PdfLayoutSpec): Map<number, string> {
 // ---------- draft ----------
 
 interface FieldDraft {
-  field: PdfFieldName;
+  field: PdfFieldRuleTarget;
   /** One label per line, kept as written (spaces at the ends can matter). */
   labels: string;
   match: PdfFieldRule["match"];
@@ -392,6 +405,8 @@ function validate(d: Draft): Record<string, string> {
         `Labels can have at most ${PDF_LAYOUT_LIMITS.label} characters`;
     if (f.field === "accountNumber" && f.combine === "add")
       e[`spec.fields.${i}.combine`] = "An account number can only be set";
+    if (f.field === "totals" && d.amountStyle !== "split")
+      e[`spec.fields.${i}.field`] = TOTALS_NEED_SPLIT;
   });
   return e;
 }
@@ -407,6 +422,7 @@ const SHOWN = [
   /^spec\.transactions\.(dateColumn|dateFormat|descriptionColumn|amounts\.(debitColumn|creditColumn|column)|amountFormat|splitMergedDates|descriptionAfterAmount)$/,
   /^spec\.fields\.\d+\.labels(\.\d+)?$/,
   /^spec\.fields\.\d+\.combine$/,
+  /^spec\.fields\.\d+\.field$/,
   /^spec\.accountSections(\.numberFormat)?$/,
 ];
 
@@ -994,16 +1010,27 @@ export function PdfLayoutEditor({
       definition={[
         {
           label: "Field",
+          errorText: (_f, i) => err(`spec.fields.${i}.field`, true),
+          constraintText: (f) =>
+            f.field === "totals"
+              ? "For a line listing both totals, e.g. “Closing totals 1,565.00 4,227.23”. They are read from the debit and credit columns, and lines with this label are never read as transactions."
+              : undefined,
           control: (f, i) => (
             <Select
-              selectedOption={{ value: f.field, label: FIELD_LABELS[f.field] }}
-              options={FIELD_NAMES.map((n) => ({
+              selectedOption={{ value: f.field, label: TARGET_LABELS[f.field] }}
+              options={TARGET_NAMES.map((n) => ({
                 value: n,
-                label: FIELD_LABELS[n],
-                disabled: n === "accountNumber" && d.kind === "card",
+                label: TARGET_LABELS[n],
+                description: TARGET_DESCRIPTIONS[n],
+                disabled:
+                  (n === "accountNumber" && d.kind === "card") ||
+                  (n === "totals" && d.amountStyle !== "split"),
+                disabledReason:
+                  n === "totals" ? TOTALS_NEED_SPLIT : undefined,
               }))}
               onChange={(e) => {
-                const field = e.detail.selectedOption.value as PdfFieldName;
+                const field = e.detail.selectedOption
+                  .value as PdfFieldRuleTarget;
                 setField(i, {
                   field,
                   ...(field === "accountNumber"
@@ -1025,7 +1052,11 @@ export function PdfLayoutEditor({
               value={f.labels}
               rows={2}
               onChange={(e) => setField(i, { labels: e.detail.value })}
-              placeholder={"e.g. Total deposits\nTotal credits"}
+              placeholder={
+                f.field === "totals"
+                  ? "e.g. Closing totals"
+                  : "e.g. Total deposits\nTotal credits"
+              }
             />
           ),
         },
@@ -1663,7 +1694,7 @@ export function PdfLayoutEditor({
           <Header
             variant="h2"
             counter={`(${d.fields.length})`}
-            description="Values read next to a label: the last non-empty cell of a row whose label matches. Totals are checked against the transactions found."
+            description="Values read next to a label: the last non-empty cell of a row whose label matches, or both totals from the debit and credit columns when one line lists them. Totals are checked against the transactions found."
           >
             Statement fields
           </Header>

@@ -353,9 +353,19 @@ export interface PdfPeriodSpec {
 
 export type PdfFieldName = 'accountNumber' | 'totalDebits' | 'totalCredits';
 
-/** Reads a statement-level value (account number, totals) from a row: the last non-empty cell, next to a label. */
+/**
+ * What a field rule reads: one statement field, or `totals`, a single line holding both the total debits and the
+ * total credits ("Nov 18  Closing totals  1,565.00  4,227.23").
+ */
+export type PdfFieldRuleTarget = PdfFieldName | 'totals';
+
+/**
+ * Reads statement-level values (account number, totals) from a row with a label. The value is the last non-empty
+ * cell; for `totals`, the values are the cells in the layout's debit and credit columns (so the amounts must be
+ * `split`), the label is what comes before the first of them, and a row with the label is never a transaction.
+ */
 export interface PdfFieldRule {
-  field: PdfFieldName;
+  field: PdfFieldRuleTarget;
   /** Label texts; any of them may match. */
   labels: string[];
   match: 'startsWith' | 'endsWith' | 'equals' | 'contains';
@@ -465,7 +475,7 @@ export interface PdfSampleResult {
   fileName: string;
   /** The text grid as the layout cuts it: one entry per row, with its page (one-based), cells and position. */
   grid: { page: number; cells: string[]; box: PdfRowBox }[];
-  /** Rows that gave the statement period, a statement field's value or an account section's number, by index into `grid`. */
+  /** Rows that gave the statement period, a statement field's value or an account section's number, and every row left out of the transactions as a totals line, by index into `grid`. */
   highlights: { row: number; role: PdfRowRole }[];
   /** With account sections: each section found, in order, with its transactions and the totals read in it. */
   sections: { accountNumber: string; transactions: number; totalDebits: string | null; totalCredits: string | null }[];
